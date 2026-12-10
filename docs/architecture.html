@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geotify · How it works</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161d24; --panel-2: #1e2731; --line: #2f3b49; --edge: #3a4756;
+    --text: #e8edf2; --muted: #8b98a7; --accent: #c6f432; --accent-ink: #11160a;
+    --ext: #8fc9ff; --db: #b18cff; --warn: #ffb454;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text); background: var(--bg);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1280px; margin: 0 auto; padding: 28px 24px 60px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+  header svg { width: 46px; height: 46px; flex: none; }
+  h1 { margin: 0; font-size: 1.9rem; letter-spacing: -0.02em; }
+  .lede { color: var(--muted); margin: 4px 0 22px; max-width: 820px; line-height: 1.5; }
+  h2 { font-size: 1.15rem; margin: 40px 0 12px; }
+
+  /* Flow picker */
+  .flows { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .flows button, .ctrl button {
+    font: inherit; font-weight: 600; font-size: 0.9rem; cursor: pointer;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 999px; padding: 8px 14px;
+  }
+  .flows button:hover, .ctrl button:hover:not(:disabled) { border-color: #4a5a6c; }
+  .flows button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .ctrl button:disabled { opacity: 0.4; cursor: default; }
+
+  .stage { display: grid; grid-template-columns: 1fr 330px; gap: 16px; align-items: start; }
+  .diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 8px; }
+  svg.arch { width: 100%; height: auto; display: block; }
+
+  .steps { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px; position: sticky; top: 16px; }
+  .steps h3 { margin: 0 0 4px; font-size: 1.05rem; }
+  .steps .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 14px; }
+  .steps ol { margin: 0; padding: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 6px; }
+  .steps li { counter-increment: s; position: relative; padding: 8px 10px 8px 38px; border-radius: 10px; font-size: 0.88rem; line-height: 1.4; color: var(--muted); cursor: pointer; }
+  .steps li::before { content: counter(s); position: absolute; left: 10px; top: 8px; width: 20px; height: 20px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); display: grid; place-items: center; font-size: 0.72rem; font-weight: 700; color: var(--muted); }
+  .steps li.done { color: #b9c4cf; }
+  .steps li.now { background: rgba(198, 244, 50, 0.08); color: var(--text); }
+  .steps li.now::before { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .steps code, .card code, td code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.82em; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; color: #d7e3ee; }
+  .ctrl { display: flex; gap: 8px; margin-top: 14px; }
+  .ctrl button { flex: 1; border-radius: 10px; }
+  .ctrl .play { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  /* SVG styling */
+  .node rect.box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; transition: stroke 0.2s, fill 0.2s; }
+  .node.ext rect.box { fill: #14202b; stroke: #2c4a66; stroke-dasharray: 5 4; }
+  .node.db rect.box { fill: #1d1a2b; stroke: #463a66; }
+  .node.cfg rect.box { fill: #1c1a14; stroke: #4a4020; stroke-dasharray: 5 4; }
+  .node.lit rect.box { stroke: var(--accent); stroke-width: 2.5; fill: #1f2a14; }
+  .node .title { font-weight: 700; font-size: 15px; fill: var(--text); }
+  .node .sub { font-size: 11.5px; fill: var(--muted); }
+  .node .tag { font-size: 10.5px; fill: var(--muted); letter-spacing: 0.04em; }
+  .pod { fill: var(--accent); }
+  .node.ext .pod, .node.cfg .pod { display: none; }
+  .node.db .pod { fill: var(--db); }
+  .node { cursor: pointer; }
+
+  path.edge { fill: none; stroke: var(--edge); stroke-width: 2.2; transition: stroke 0.2s, stroke-width 0.2s, opacity 0.2s; }
+  path.edge.ext { stroke: #2c4a66; stroke-dasharray: 6 5; }
+  path.edge.cfg { stroke: #4a4020; stroke-dasharray: 3 5; stroke-width: 1.6; }
+  path.edge.lit { stroke: var(--accent); stroke-width: 3.6; stroke-dasharray: 10 7; animation: flow 0.8s linear infinite; }
+  path.edge.lit.rev { animation-direction: reverse; }
+  svg.dim path.edge:not(.lit) { opacity: 0.45; }
+  svg.dim .node:not(.lit) { opacity: 0.72; }
+  @keyframes flow { to { stroke-dashoffset: -17; } }
+  .elabel { font-size: 11px; fill: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .elabel.lit { fill: var(--accent); font-weight: 700; }
+  .cluster { fill: none; stroke: #3d4c5d; stroke-width: 1.5; stroke-dasharray: 2 6; stroke-linecap: round; }
+  .cluster-label { font-size: 12px; fill: var(--muted); font-weight: 600; letter-spacing: 0.05em; }
+  .zone-label { font-size: 11px; fill: #5e6d7d; font-weight: 700; letter-spacing: 0.12em; }
+  .packet { fill: var(--accent); filter: drop-shadow(0 0 6px rgba(198, 244, 50, 0.9)); }
+
+  /* Cards */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 2px; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
+  .card .what { color: var(--muted); font-size: 0.85rem; margin: 0 0 10px; }
+  .card ul { margin: 0; padding-left: 18px; font-size: 0.86rem; line-height: 1.55; color: #c9d3dd; }
+  .card .meta { margin-top: 10px; font-size: 0.78rem; color: var(--muted); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  .dot.db { background: var(--db); } .dot.ext { background: var(--ext); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; background: var(--panel-2); }
+  tr:last-child td { border-bottom: 0; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; color: var(--muted); font-size: 0.82rem; margin: 10px 4px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 26px; height: 0; border-top: 2.5px solid var(--edge); display: inline-block; }
+  .sw.ext { border-top: 2.5px dashed #4f7aa3; }
+  .sw.cfg { border-top: 2px dotted #8a7638; }
+  .sw.lit { border-top: 3px dashed var(--accent); }
+
+  @media (max-width: 980px) { .stage { grid-template-columns: 1fr; } .steps { position: static; } }
+  @media print { .flows, .ctrl { display: none; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <defs><clipPath id="lb"><circle cx="32" cy="32" r="29"/></clipPath></defs>
+      <circle cx="32" cy="32" r="30" fill="#c6f432"/>
+      <g clip-path="url(#lb)" fill="none" stroke="#0f1419" stroke-linecap="round">
+        <ellipse cx="32" cy="32" rx="22" ry="29" stroke-width="1.8" opacity="0.35"/>
+        <ellipse cx="32" cy="32" rx="10" ry="29" stroke-width="1.8" opacity="0.35"/>
+        <line x1="32" y1="2" x2="32" y2="62" stroke-width="1.8" opacity="0.35"/>
+        <path d="M-2 17 Q6 14 14 17 T30 17 T46 17 T62 17 T78 17" stroke-width="3.4"/>
+        <path d="M-2 32 Q6 25 14 32 T30 32 T46 32 T62 32 T78 32" stroke-width="4.4"/>
+        <path d="M-2 47 Q6 44 14 47 T30 47 T46 47 T62 47 T78 47" stroke-width="3.4"/>
+      </g>
+    </svg>
+    <h1>How Geotify works</h1>
+  </header>
+  <p class="lede">
+    Geotify is split into five containerized services running on Kubernetes (Minikube on one EC2 instance).
+    Every service runs as <strong>3 replicas</strong>, and they share one PostgreSQL + PostGIS database.
+    Pick a scenario to watch a request travel through the system.
+  </p>
+
+  <div class="flows" id="flows"></div>
+
+  <div class="stage">
+    <div class="diagram">
+      <svg class="arch" id="arch" viewBox="0 0 1200 740" role="img" aria-label="Geotify architecture diagram"></svg>
+      <div class="legend">
+        <span><i class="sw"></i> HTTP inside the cluster</span>
+        <span><i class="sw ext"></i> Outside services on the internet</span>
+        <span><i class="sw cfg"></i> Settings injected at startup</span>
+        <span><i class="sw lit"></i> Active step</span>
+        <span><i class="dot"></i> one pod (replica)</span>
+      </div>
+    </div>
+
+    <aside class="steps">
+      <h3 id="flowTitle"></h3>
+      <p class="sub" id="flowSub"></p>
+      <ol id="stepList"></ol>
+      <div class="ctrl">
+        <button id="prev">◀ Back</button>
+        <button id="play" class="play">▶ Play</button>
+        <button id="next">Next ▶</button>
+      </div>
+    </aside>
+  </div>
+
+  <h2>The services</h2>
+  <div class="grid" id="cards"></div>
+
+  <h2>Kubernetes objects</h2>
+  <table>
+    <thead><tr><th>Object</th><th>Kind</th><th>Replicas</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>gateway</code></td><td>Deployment + NodePort Service (<code>30080</code>)</td><td>3</td><td>The only way in from outside. nginx serves the app and routes <code>/api/*</code>.</td></tr>
+      <tr><td><code>auth</code>, <code>claims</code>, <code>music</code>, <code>admin</code></td><td>Deployment + ClusterIP Service (<code>3000</code>)</td><td>3 each</td><td>Stateless, so any replica can answer any request. Kubernetes load-balances across them and replaces crashed pods.</td></tr>
+      <tr><td><code>postgres</code></td><td>StatefulSet + PersistentVolumeClaim (1 Gi)</td><td>1</td><td>A database can't scale by copying it. The volume keeps data when the pod restarts.</td></tr>
+      <tr><td><code>geotify-config</code></td><td>ConfigMap</td><td>–</td><td>Game rules: 3 claims a day, 48 h zone lifetime, takeover at +5 votes, 250 m accuracy allowance.</td></tr>
+      <tr><td><code>geotify-secrets</code></td><td>Secret</td><td>–</td><td>DB password, JWT signing key, admin login, Spotify keys. Created from <code>.env</code>, never in Git.</td></tr>
+      <tr><td><code>db-init</code></td><td>ConfigMap</td><td>–</td><td><code>db/init.sql</code>. Postgres runs it to create the tables the first time it starts.</td></tr>
+    </tbody>
+  </table>
+</main>
+
+<script>
+// ---------------------------------------------------------------------------
+// Diagram model
+// ---------------------------------------------------------------------------
+const NODES = {
+  browser: { x: 30,  y: 310, w: 190, h: 130, title: 'Browser', sub: ['Phone or laptop', 'React + Leaflet map'], kind: 'ext', tag: 'USER' },
+  osm:     { x: 30,  y: 70,  w: 190, h: 92,  title: 'OpenStreetMap', sub: ['Map tiles'], kind: 'ext', tag: 'INTERNET' },
+  embed:   { x: 30,  y: 590, w: 190, h: 92,  title: 'Spotify Player', sub: ['Embedded iframe'], kind: 'ext', tag: 'INTERNET' },
+  gateway: { x: 290, y: 305, w: 180, h: 140, title: 'gateway', sub: ['nginx · React app', 'NodePort :30080'], pods: 3 },
+  auth:    { x: 545, y: 62,  w: 200, h: 106, title: 'auth', sub: ['Accounts · logins (JWT)'], pods: 3 },
+  claims:  { x: 545, y: 222, w: 200, h: 106, title: 'claims', sub: ['Zones · limits · expiry'], pods: 3 },
+  music:   { x: 545, y: 382, w: 200, h: 106, title: 'music', sub: ['Songs · votes · requests'], pods: 3 },
+  admin:   { x: 545, y: 542, w: 200, h: 106, title: 'admin', sub: ['Reports · moderation'], pods: 3 },
+  db:      { x: 815, y: 290, w: 175, h: 170, title: 'postgres', sub: ['PostgreSQL 16', '+ PostGIS', '1 Gi volume'], pods: 1, kind: 'db' },
+  config:  { x: 815, y: 560, w: 175, h: 92,  title: 'ConfigMap + Secret', sub: ['Rules · passwords · keys'], kind: 'cfg' },
+  spotify: { x: 1040, y: 385, w: 140, h: 100, title: 'Spotify API', sub: ['Search', 'Track lookup'], kind: 'ext', tag: 'INTERNET' },
+};
+
+const svcY = (n) => NODES[n].y + NODES[n].h / 2;
+const EDGES = {
+  osm:    { d: 'M125 310 L125 162', kind: 'ext', label: 'map tiles', lx: 132, ly: 240 },
+  embed:  { d: 'M125 440 L125 590', kind: 'ext', label: 'audio', lx: 132, ly: 520 },
+  gw:     { d: 'M220 375 L290 375', label: ':30080', lx: 230, ly: 366 },
+  auth:   { d: `M470 375 C505 375 505 ${svcY('auth')} 545 ${svcY('auth')}`, label: '/api/auth', lx: 476, ly: svcY('auth') - 8 },
+  claims: { d: `M470 375 C505 375 505 ${svcY('claims')} 545 ${svcY('claims')}`, label: '/api/claims', lx: 470, ly: svcY('claims') - 8 },
+  music:  { d: `M470 375 C505 375 505 ${svcY('music')} 545 ${svcY('music')}`, label: '/api/music', lx: 474, ly: svcY('music') + 18 },
+  admin:  { d: `M470 375 C505 375 505 ${svcY('admin')} 545 ${svcY('admin')}`, label: '/api/admin', lx: 474, ly: svcY('admin') + 18 },
+  dbAuth:   { d: `M745 ${svcY('auth')} C785 ${svcY('auth')} 780 330 815 330` },
+  dbClaims: { d: `M745 ${svcY('claims')} C785 ${svcY('claims')} 785 360 815 360` },
+  dbMusic:  { d: `M745 ${svcY('music') - 10} C785 ${svcY('music') - 10} 785 395 815 395` },
+  dbAdmin:  { d: `M745 ${svcY('admin')} C790 ${svcY('admin')} 785 430 815 430` },
+  spotify:  { d: `M745 ${svcY('music') + 22} C850 505 975 500 1040 455`, kind: 'ext', label: 'HTTPS', lx: 960, ly: 512 },
+  cfg:      { d: 'M815 606 C780 606 772 606 745 606', kind: 'cfg', label: 'env vars', lx: 752, ly: 625 },
+};
+
+// ---------------------------------------------------------------------------
+// Scenarios: each step lights edges (dir: 1 = request, -1 = response) and nodes.
+// ---------------------------------------------------------------------------
+const FLOWS = [
+  {
+    id: 'open', name: 'Open the app',
+    sub: 'Someone scans a QR code or opens the link.',
+    steps: [
+      { e: ['gw'], n: ['browser', 'gateway'], t: 'The browser asks the <b>gateway</b> for the page. One of 3 nginx pods sends back the React app.' },
+      { e: ['osm'], n: ['browser', 'osm'], t: 'The map draws itself with tiles straight from <b>OpenStreetMap</b>. They never touch our servers.' },
+      { e: ['gw', 'claims'], n: ['browser', 'gateway', 'claims'], t: 'The app calls <code>GET /api/claims</code>. nginx forwards it to a <b>claims</b> pod.' },
+      { e: ['dbClaims'], n: ['claims', 'db'], t: '<b>claims</b> asks Postgres for every zone that hasn\'t expired, as map shapes (PostGIS <code>ST_AsGeoJSON</code>).' },
+      { e: ['dbClaims', 'claims', 'gw'], dir: -1, n: ['browser', 'gateway', 'claims', 'db'], t: 'The zones come back and are drawn on the map. Your GPS dot shows which one you\'re standing in.' },
+    ],
+  },
+  {
+    id: 'login', name: 'Sign up / log in',
+    sub: 'Accounts belong to the auth service.',
+    steps: [
+      { e: ['gw', 'auth'], n: ['browser', 'gateway', 'auth'], t: 'The browser sends a username and password to <code>/api/auth/login</code>.' },
+      { e: ['dbAuth'], n: ['auth', 'db'], t: '<b>auth</b> looks up the user and checks the password against its bcrypt hash. Passwords are never stored in plain text.' },
+      { e: ['dbAuth', 'auth', 'gw'], dir: -1, n: ['browser', 'gateway', 'auth', 'db'], t: '<b>auth</b> signs a 7-day <b>JWT</b> token with the key from the Secret and returns it.' },
+      { e: ['gw', 'claims', 'music', 'admin'], n: ['browser', 'gateway', 'claims', 'music', 'admin'], t: 'The browser sends that token with every request. Any replica of any service can check it on its own, which is why the services don\'t keep sessions.' },
+      { e: ['cfg'], n: ['config', 'auth', 'claims', 'music', 'admin'], t: 'Every service got the same JWT key at startup from the <b>Secret</b>, so they all agree on who you are.' },
+    ],
+  },
+  {
+    id: 'claim', name: 'Claim a zone',
+    sub: 'Claire draws her coffee shop on the map.',
+    steps: [
+      { e: ['gw', 'claims'], n: ['browser', 'gateway', 'claims'], t: 'Claire taps corners around her shop. The app sends the shape plus her location and its accuracy to <code>POST /api/claims</code>.' },
+      { e: ['dbClaims'], n: ['claims', 'db'], t: 'PostGIS checks the shape: edges must not cross, it must be under 1 km², and Claire must be inside it (or her accuracy circle must reach it).' },
+      { e: ['dbClaims'], n: ['claims', 'db'], t: 'It must not overlap anyone\'s active zone (<code>ST_Intersects</code>), and Claire must have one of her <b>3 daily claims</b> left.' },
+      { e: ['dbClaims', 'claims', 'gw'], dir: -1, n: ['browser', 'gateway', 'claims', 'db'], t: 'Saved in one transaction. The zone is hers for <b>48 hours</b>, and reclaiming it costs another daily claim.' },
+    ],
+  },
+  {
+    id: 'song', name: 'Pick a song',
+    sub: 'Claire sets her Song of the Day.',
+    steps: [
+      { e: ['gw', 'music'], n: ['browser', 'gateway', 'music'], t: 'Claire searches, or pastes a Spotify link, through <code>/api/music/search</code>.' },
+      { e: ['spotify'], n: ['music', 'spotify'], t: '<b>music</b> calls the <b>Spotify API</b> with an app-only token (Client Credentials). Users never log in to Spotify here.' },
+      { e: ['spotify', 'music', 'gw'], dir: -1, n: ['browser', 'gateway', 'music', 'spotify'], t: 'Results come back. Claire taps <b>Play here</b>.' },
+      { e: ['gw', 'music', 'dbMusic'], n: ['browser', 'gateway', 'music', 'db'], t: '<b>music</b> looks the track up again on the server, so names can\'t be faked, and saves it as the zone\'s current song.' },
+    ],
+  },
+  {
+    id: 'listen', name: 'Listen in a zone',
+    sub: 'John walks into the Art Center.',
+    steps: [
+      { e: ['gw', 'music'], n: ['browser', 'gateway', 'music'], t: 'John\'s phone asks <code>/api/music/claims/:id/now</code>, sending its location.' },
+      { e: ['dbMusic'], n: ['music', 'db'], t: '<b>music</b> checks with PostGIS that John is in the zone (<code>ST_DWithin</code>, allowing for his GPS accuracy).' },
+      { e: ['dbMusic', 'music', 'gw'], dir: -1, n: ['browser', 'gateway', 'music', 'db'], t: 'The current song comes back with <code>canPlay: true</code>.' },
+      { e: ['embed'], n: ['browser', 'embed'], t: 'The browser loads the <b>Spotify player</b> straight from Spotify: full song if John is logged in to Spotify, a preview if not.' },
+    ],
+  },
+  {
+    id: 'takeover', name: 'Request & takeover',
+    sub: 'John requests a song at the gym and others upvote it.',
+    steps: [
+      { e: ['gw', 'music', 'dbMusic'], n: ['browser', 'gateway', 'music', 'db'], t: 'John downvotes the current song, then requests his own. Both need him to be in the zone.' },
+      { e: ['gw', 'music'], n: ['browser', 'gateway', 'music'], t: 'Other gym members upvote it. Each vote might land on a <b>different music pod</b>, and that\'s fine because all state is in Postgres.' },
+      { e: ['dbMusic'], n: ['music', 'db'], t: 'Each vote runs in a transaction that locks the zone row, so two replicas can\'t both trigger a takeover.' },
+      { e: ['dbMusic'], n: ['music', 'db'], t: 'Once the request\'s score reaches the current song\'s score + <b>5</b>, it <b>takes over automatically</b>.' },
+      { e: ['dbMusic', 'music', 'gw'], dir: -1, n: ['browser', 'gateway', 'music', 'db'], t: 'Everyone in the gym gets John\'s song the next time their app refreshes (every 8 s).' },
+    ],
+  },
+  {
+    id: 'admin', name: 'Moderation',
+    sub: 'Gery handles a report about a daycare.',
+    steps: [
+      { e: ['gw', 'admin', 'dbAdmin'], n: ['browser', 'gateway', 'admin', 'db'], t: 'A parent reports the zone. <b>admin</b> saves the report along with which song was playing and who picked it.' },
+      { e: ['gw', 'admin'], n: ['browser', 'gateway', 'admin'], t: 'Gery opens the admin panel. Only tokens with the <code>admin</code> role can.' },
+      { e: ['dbAdmin', 'admin', 'gw'], dir: -1, n: ['browser', 'gateway', 'admin', 'db'], t: 'He sees the report with the zone\'s location on the map, and who picked the song.' },
+      { e: ['gw', 'admin', 'dbAdmin'], n: ['browser', 'gateway', 'admin', 'db'], t: 'He removes the song, clears the request list, and bans the user, all in Postgres.' },
+      { e: ['dbAuth', 'dbClaims', 'dbMusic'], n: ['auth', 'claims', 'music', 'db'], t: 'Every service checks the ban flag on each request, so the banned user is locked out right away, even with a valid token.' },
+    ],
+  },
+];
+
+const CARDS = [
+  { n: 'gateway', dot: '', what: 'nginx · port 80 · NodePort 30080', items: ['Serves the built React + Leaflet app', 'Routes <code>/api/auth|claims|music|admin</code> to each service by name', 'The only service reachable from outside'], meta: 'Image: geotify/gateway:1.0 (multi-stage: node build → nginx)' },
+  { n: 'auth', dot: '', what: 'Node.js + Express · port 3000', items: ['Sign up and log in (bcrypt password hashes)', 'Issues JWT tokens that every service can check', 'Creates the admin account from the Secret'], meta: 'Owns table: users' },
+  { n: 'claims', dot: '', what: 'Node.js + Express · port 3000', items: ['Draw zones as polygons (PostGIS geometry)', 'Presence: inside, or within your GPS accuracy', 'No overlaps · 3 claims a day · 48 h expiry · reclaim'], meta: 'Owns tables: claims, claim_actions' },
+  { n: 'music', dot: '', what: 'Node.js + Express · port 3000', items: ['Spotify search and link lookup (app-only token)', 'Current song, up/down votes, request queue', 'Automatic takeover at +5 net votes'], meta: 'Owns tables: song_votes, song_requests, request_votes' },
+  { n: 'admin', dot: '', what: 'Node.js + Express · port 3000', items: ['Users report zones and songs', 'Admins remove songs, clear requests, ban or unban', 'Stats for the moderation panel'], meta: 'Owns table: reports' },
+  { n: 'postgres', dot: 'db', what: 'PostgreSQL 16 + PostGIS · port 5432', items: ['Single source of truth for every service', 'PostGIS answers "is this point in this shape?"', 'Data on a 1 Gi PersistentVolume'], meta: 'StatefulSet, 1 replica' },
+  { n: 'Spotify + OpenStreetMap', dot: 'ext', what: 'Outside services', items: ['Map tiles load straight from OpenStreetMap (free, no key)', 'Audio plays in Spotify\'s embedded player', 'music calls the Spotify Web API (or oEmbed if no key is set)'], meta: 'Nothing to host or scale for these' },
+];
+
+// ---------------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------------
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('arch');
+const el = (tag, attrs = {}, parent = svg) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent.appendChild(e);
+  return e;
+};
+
+// Cluster boundary
+el('rect', { x: 262, y: 28, width: 752, height: 690, rx: 22, class: 'cluster' });
+el('text', { x: 282, y: 52, class: 'cluster-label' }).textContent = 'KUBERNETES CLUSTER · Minikube on AWS EC2 · namespace "geotify"';
+el('text', { x: 548, y: 704, class: 'zone-label' }).textContent = 'MICROSERVICES';
+el('text', { x: 818, y: 278, class: 'zone-label' }).textContent = 'DATA';
+
+const edgeEls = {};
+const labelEls = {};
+for (const [id, e] of Object.entries(EDGES)) {
+  edgeEls[id] = el('path', { d: e.d, class: `edge ${e.kind || ''}` });
+  if (e.label) {
+    const t = el('text', { x: e.lx, y: e.ly, class: 'elabel' });
+    t.textContent = e.label;
+    labelEls[id] = t;
+  }
+}
+
+const nodeEls = {};
+for (const [id, n] of Object.entries(NODES)) {
+  const g = el('g', { class: `node ${n.kind || ''}`, transform: `translate(${n.x} ${n.y})` });
+  el('rect', { class: 'box', width: n.w, height: n.h, rx: 14 }, g);
+  let y = 26;
+  if (n.tag) { el('text', { x: 14, y: 20, class: 'tag' }, g).textContent = n.tag; y = 40; }
+  el('text', { x: 14, y, class: 'title' }, g).textContent = n.title;
+  n.sub.forEach((s, i) => { el('text', { x: 14, y: y + 19 + i * 16, class: 'sub' }, g).textContent = s; });
+  if (n.kind === 'db') {
+    // database cylinder icon
+    const cx = n.w - 34;
+    el('ellipse', { cx, cy: 26, rx: 16, ry: 6, fill: 'none', stroke: '#b18cff', 'stroke-width': 1.6 }, g);
+    el('path', { d: `M${cx - 16} 26 v20 a16 6 0 0 0 32 0 v-20`, fill: 'none', stroke: '#b18cff', 'stroke-width': 1.6 }, g);
+  }
+  for (let i = 0; i < (n.pods || 0); i++) {
+    el('circle', { class: 'pod', cx: 20 + i * 18, cy: n.h - 16, r: 6 }, g);
+  }
+  if (n.pods) {
+    el('text', { x: 20 + n.pods * 18, y: n.h - 12, class: 'sub' }, g).textContent = n.pods === 1 ? '1 pod' : `${n.pods} pods`;
+  }
+  g.addEventListener('click', () => document.getElementById(`card-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  nodeEls[id] = g;
+}
+const packetLayer = el('g');
+
+// Cards
+const cardsEl = document.getElementById('cards');
+for (const c of CARDS) {
+  const div = document.createElement('div');
+  div.className = 'card';
+  div.id = `card-${c.n === 'postgres' ? 'db' : c.n}`;
+  div.innerHTML = `<h3><i class="dot ${c.dot}"></i>${c.n}</h3><p class="what">${c.what}</p><ul>${c.items.map((i) => `<li>${i}</li>`).join('')}</ul><div class="meta">${c.meta}</div>`;
+  cardsEl.appendChild(div);
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+let flow = FLOWS[0];
+let step = 0;
+let timer = null;
+let anim = null;
+
+const flowsEl = document.getElementById('flows');
+FLOWS.forEach((f) => {
+  const b = document.createElement('button');
+  b.textContent = f.name;
+  b.onclick = () => selectFlow(f);
+  f.btn = b;
+  flowsEl.appendChild(b);
+});
+
+function selectFlow(f) {
+  stop();
+  flow = f;
+  step = 0;
+  FLOWS.forEach((x) => x.btn.classList.toggle('on', x === f));
+  document.getElementById('flowTitle').textContent = f.name;
+  document.getElementById('flowSub').textContent = f.sub;
+  const ol = document.getElementById('stepList');
+  ol.innerHTML = '';
+  f.steps.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = s.t;
+    li.onclick = () => { stop(); show(i); };
+    ol.appendChild(li);
+  });
+  show(0);
+}
+
+function show(i) {
+  step = i;
+  const s = flow.steps[i];
+  const rev = s.dir === -1;
+  svg.classList.add('dim');
+  for (const [id, p] of Object.entries(edgeEls)) {
+    const on = s.e.includes(id);
+    p.classList.toggle('lit', on);
+    p.classList.toggle('rev', on && rev);
+    labelEls[id]?.classList.toggle('lit', on);
+  }
+  for (const [id, g] of Object.entries(nodeEls)) g.classList.toggle('lit', s.n.includes(id));
+  [...document.querySelectorAll('#stepList li')].forEach((li, j) => {
+    li.classList.toggle('now', j === i);
+    li.classList.toggle('done', j < i);
+  });
+  document.getElementById('prev').disabled = i === 0;
+  document.getElementById('next').disabled = i === flow.steps.length - 1;
+  sendPackets(s.e, rev);
+}
+
+// Glowing dots that travel along the active edges.
+function sendPackets(ids, rev) {
+  cancelAnimationFrame(anim);
+  packetLayer.innerHTML = '';
+  const runs = ids.map((id) => ({ p: edgeEls[id], len: edgeEls[id].getTotalLength(), dot: el('circle', { r: 6, class: 'packet' }, packetLayer) }));
+  const t0 = performance.now();
+  const dur = 1300;
+  const tick = (now) => {
+    const t = ((now - t0) % (dur + 500)) / dur;
+    for (const r of runs) {
+      const k = Math.min(t, 1);
+      const pt = r.p.getPointAtLength(r.len * (rev ? 1 - k : k));
+      r.dot.setAttribute('cx', pt.x);
+      r.dot.setAttribute('cy', pt.y);
+      r.dot.setAttribute('opacity', t > 1 ? 0 : 1);
+    }
+    anim = requestAnimationFrame(tick);
+  };
+  anim = requestAnimationFrame(tick);
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  document.getElementById('play').textContent = '▶ Play';
+}
+
+document.getElementById('prev').onclick = () => { stop(); if (step > 0) show(step - 1); };
+document.getElementById('next').onclick = () => { stop(); if (step < flow.steps.length - 1) show(step + 1); };
+document.getElementById('play').onclick = () => {
+  if (timer) return stop();
+  if (step === flow.steps.length - 1) show(0);
+  document.getElementById('play').textContent = '❚❚ Pause';
+  timer = setInterval(() => {
+    if (step < flow.steps.length - 1) show(step + 1);
+    else stop();
+  }, 3200);
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') document.getElementById('next').click();
+  if (e.key === 'ArrowLeft') document.getElementById('prev').click();
+});
+
+selectFlow(FLOWS[0]);
+</script>
+</body>
+</html>

@@ -9,6 +9,8 @@ Deployment Project.
 
 ## Architecture
 
+For an interactive version with animated request flows, open [`docs/architecture.html`](docs/architecture.html) in a browser (works offline).
+
 ```
             browser
                │  :30080 (NodePort)
