@@ -1,0 +1,19 @@
+{
+  "name": "geotify-services",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Geotify backend microservices (auth, claims, music, admin). Each service is built into its own container image.",
+  "scripts": {
+    "auth": "node auth/index.js",
+    "claims": "node claims/index.js",
+    "music": "node music/index.js",
+    "admin": "node admin/index.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.1"
+  }
+}

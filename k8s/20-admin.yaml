@@ -1,0 +1,60 @@
+# admin-service: Reports and moderation.
+# 3 replicas behind a ClusterIP Service (only the gateway talks to it).
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin
+  namespace: geotify
+spec:
+  selector:
+    app: admin
+  ports:
+    - port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin
+  namespace: geotify
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: admin
+  template:
+    metadata:
+      labels:
+        app: admin
+    spec:
+      containers:
+        - name: admin
+          image: geotify/admin:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: geotify-config
+          env:
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: geotify-secrets, key: POSTGRES_PASSWORD } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: geotify-secrets, key: JWT_SECRET } }
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 25m
+              memory: 48Mi
+            limits:
+              memory: 160Mi
