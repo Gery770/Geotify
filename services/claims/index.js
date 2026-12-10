@@ -2,7 +2,7 @@
 // claim limit, expiry, and reclaiming. Mounted by the gateway at /api/claims.
 import {
   createApp, finish, start, ah, query, tx, config, HttpError,
-  requireAuth, optionalAuth, readLocation, intParam,
+  requireAuth, optionalAuth, readLocation, intParam, nearSql, isInsideClaim,
 } from '../common/index.js';
 
 const SERVICE = 'claims';
@@ -104,16 +104,26 @@ app.get('/', ah(async (req, res) => {
   res.json({ claims: rows });
 }));
 
-// The zone(s) containing a point: ?lat=&lng=
+// Game rules, so the frontend can match the server's checks.
+app.get('/rules', (req, res) => {
+  res.json({
+    claimsPerDay: config.claimsPerDay,
+    claimTtlHours: config.claimTtlHours,
+    takeoverMargin: config.takeoverMargin,
+    presenceMaxSlackM: config.presenceMaxSlackM,
+  });
+});
+
+// The zone(s) you are in: ?lat=&lng=&acc= (closest first)
 app.get('/at', ah(async (req, res) => {
   const loc = readLocation(req);
   if (!loc) throw new HttpError(400, 'lat and lng are required');
   const { rows } = await query(
     `SELECT ${CLAIM_SELECT} ${CLAIM_FROM}
       WHERE c.expires_at > now()
-        AND ST_Contains(c.area, ST_SetSRID(ST_MakePoint($1, $2), 4326))
-      ORDER BY ST_Area(c.area) ASC`,
-    [loc.lng, loc.lat],
+        AND ${nearSql('c.area', '$1', '$2', '$3')}
+      ORDER BY ST_Distance(c.area::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography), ST_Area(c.area)`,
+    [loc.lng, loc.lat, loc.slack],
   );
   res.json({ claims: rows });
 }));
@@ -134,15 +144,7 @@ app.get('/mine', requireAuth, ah(async (req, res) => {
 app.get('/:id', optionalAuth, ah(async (req, res) => {
   const claim = await getClaim(intParam(req.params.id));
   if (!claim) throw new HttpError(404, 'Zone not found');
-  const loc = readLocation(req);
-  let inside = false;
-  if (loc) {
-    const r = await query(
-      'SELECT ST_Contains(area, ST_SetSRID(ST_MakePoint($2, $3), 4326)) AS inside FROM claims WHERE id = $1',
-      [claim.id, loc.lng, loc.lat],
-    );
-    inside = Boolean(r.rows[0]?.inside);
-  }
+  const inside = await isInsideClaim(claim.id, readLocation(req));
   res.json({ claim, inside, isOwner: req.user?.id === claim.owner_id });
 }));
 
@@ -163,9 +165,9 @@ app.post('/', requireAuth, ah(async (req, res) => {
 
     const { rows: [shape] } = await client.query(
       `SELECT ST_IsValid(g) AS valid, ST_Area(g::geography) AS m2,
-              ($2::float8 IS NULL OR ST_Contains(g, ST_SetSRID(ST_MakePoint($2, $3), 4326))) AS contains_user
+              ($2::float8 IS NULL OR ${nearSql('g', '$2', '$3::float8', '$4::float8')}) AS contains_user
          FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS g) s`,
-      [geojson, loc?.lng ?? null, loc?.lat ?? null],
+      [geojson, loc?.lng ?? null, loc?.lat ?? null, loc?.slack ?? 0],
     );
     if (!shape.valid) throw new HttpError(400, "The zone's edges cross each other. Try drawing it again.");
     if (shape.m2 > config.maxClaimAreaM2) {
@@ -173,7 +175,7 @@ app.post('/', requireAuth, ah(async (req, res) => {
     }
     if (shape.m2 < 25) throw new HttpError(400, 'That zone is too small');
     if (!shape.contains_user && req.user.role !== 'admin') {
-      throw new HttpError(403, 'You need to be standing inside the zone you claim');
+      throw new HttpError(403, 'You need to be standing in (or, allowing for your location accuracy, right next to) the zone you claim');
     }
 
     const { rows: overlaps } = await client.query(

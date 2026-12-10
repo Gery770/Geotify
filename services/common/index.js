@@ -12,6 +12,7 @@ export const config = {
   claimTtlHours: Number(process.env.CLAIM_TTL_HOURS || 48),
   takeoverMargin: Number(process.env.TAKEOVER_MARGIN || 5),
   maxClaimAreaM2: Number(process.env.MAX_CLAIM_AREA_M2 || 1_000_000), // 1 km²
+  presenceMaxSlackM: Number(process.env.PRESENCE_MAX_SLACK_M ?? 250),
 };
 
 export const pool = new pg.Pool({
@@ -153,23 +154,38 @@ export const requireAdmin = ah(async (req, res, next) => {
   next();
 });
 
-/** Read {lat, lng} from the body or query string. Returns null if absent. */
+/**
+ * Read {lat, lng, slack} from the body or query string. Returns null if absent.
+ *
+ * `acc` is the browser's reported accuracy in meters (the radius of the blue
+ * circle). Laptops locate themselves by Wi-Fi and can be off by hundreds of
+ * meters, so you count as "in" a zone if your accuracy circle reaches it.
+ * The allowance is capped at PRESENCE_MAX_SLACK_M.
+ */
 export function readLocation(req) {
   const src = req.method === 'GET' ? req.query : { ...req.query, ...req.body };
   const lat = Number(src.lat);
   const lng = Number(src.lng);
   if (src.lat === undefined || src.lng === undefined || Number.isNaN(lat) || Number.isNaN(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw new HttpError(400, 'Location out of range');
-  return { lat, lng };
+  const acc = Number(src.acc);
+  const slack = Number.isFinite(acc) && acc > 0 ? Math.min(acc, config.presenceMaxSlackM) : 0;
+  return { lat, lng, slack };
 }
 
-/** True if the point is inside the (non-expired) claim. */
+/**
+ * SQL condition: the point ($lng, $lat) is within $slack meters of `area`
+ * (inside it when slack is 0). Pass the parameter placeholders to use.
+ */
+export const nearSql = (area, lng, lat, slack) =>
+  `ST_DWithin(${area}::geography, ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)::geography, ${slack})`;
+
+/** True if the location is in (or, allowing for accuracy, near enough to) the claim. */
 export async function isInsideClaim(claimId, loc) {
   if (!loc) return false;
   const { rows } = await query(
-    `SELECT ST_Contains(area, ST_SetSRID(ST_MakePoint($2, $3), 4326)) AS inside
-       FROM claims WHERE id = $1`,
-    [claimId, loc.lng, loc.lat],
+    `SELECT ${nearSql('area', '$2', '$3', '$4')} AS inside FROM claims WHERE id = $1`,
+    [claimId, loc.lng, loc.lat, loc.slack],
   );
   return Boolean(rows[0]?.inside);
 }

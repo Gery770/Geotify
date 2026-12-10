@@ -39,7 +39,9 @@ export async function api(path, { method = 'GET', body, params } = {}) {
 }
 
 /** Location fields to attach to requests that need presence. */
-export const locParams = (loc) => (loc ? { lat: loc.lat, lng: loc.lng } : {});
+// `acc` (accuracy in meters) lets the server count you as here when your
+// location is rough but its accuracy circle reaches the zone.
+export const locParams = (loc) => (loc ? { lat: loc.lat, lng: loc.lng, acc: Math.round(loc.accuracy || 0) } : {});
 
 export function timeLeft(iso) {
   const ms = new Date(iso) - Date.now();

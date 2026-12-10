@@ -18,6 +18,24 @@ function pointInRing(lat, lng, ring) {
   return inside;
 }
 
+/** Approximate distance in meters from a point to a GeoJSON ring's edges. */
+function distanceToRing(lat, lng, ring) {
+  const kx = Math.cos((lat * Math.PI) / 180) * 111_320;
+  const ky = 110_540;
+  const pts = ring.map(([x, y]) => [(x - lng) * kx, (y - lat) * ky]); // point at origin
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
 function loadTeleport() {
   try {
     return JSON.parse(localStorage.getItem(TELEPORT_KEY)) || { enabled: false };
@@ -133,14 +151,27 @@ export default function App() {
     localStorage.setItem(TELEPORT_KEY, JSON.stringify(next));
   }
 
-  // Which zones am I standing in? (The server checks this again for every action.)
+  // How far off your location might be, as the server will allow it.
+  const [maxSlack, setMaxSlack] = useState(250);
+  useEffect(() => {
+    api('/claims/rules').then((r) => setMaxSlack(r.presenceMaxSlackM)).catch(() => {});
+  }, []);
+  const slack = Math.min(location?.accuracy || 0, maxSlack);
+
+  // Which zones am I in? Inside the shape, or close enough that your accuracy
+  // circle reaches it. (The server checks this again for every action.)
   const hereIds = useMemo(() => {
     const ids = new Set();
     if (location) {
-      for (const c of claims) if (pointInRing(location.lat, location.lng, c.area.coordinates[0])) ids.add(c.id);
+      for (const c of claims) {
+        const ring = c.area.coordinates[0];
+        if (pointInRing(location.lat, location.lng, ring) || (slack > 0 && distanceToRing(location.lat, location.lng, ring) <= slack)) {
+          ids.add(c.id);
+        }
+      }
     }
     return ids;
-  }, [claims, location?.lat, location?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [claims, location?.lat, location?.lng, slack]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Walking into a zone opens it.
   const prevHere = useRef(new Set());
@@ -269,6 +300,11 @@ export default function App() {
           ) : (
             <span className="muted">{location ? "You're not in a zone. Claim this spot!" : 'Finding you…'}</span>
           )}
+          {location?.source === 'gps' && location.accuracy > 50 && (
+            <span className="accuracy" title="Laptops find you by Wi-Fi, which is rough. Phones with GPS are much more precise. Zones your blue circle touches count as here.">
+              ±{Math.round(location.accuracy)} m
+            </span>
+          )}
           <button className="btn accent" onClick={startDrawing}>+ Claim a zone</button>
         </div>
       )}
@@ -278,7 +314,7 @@ export default function App() {
           {!naming ? (
             <>
               <p>
-                <strong>Tap the map to place corners</strong> around your spot. You must be standing inside it.
+                <strong>Tap the map to place corners</strong> around your spot. You must be inside it (or within your blue accuracy circle).
                 <span className="muted"> {drawPoints.length} corner{drawPoints.length === 1 ? '' : 's'}</span>
               </p>
               <div className="row">
