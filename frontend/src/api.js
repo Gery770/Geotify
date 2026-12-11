@@ -49,6 +49,7 @@ export function timeLeft(iso) {
   if (ms <= 0) return 'expired';
   const h = Math.floor(ms / 3_600_000);
   const m = Math.floor((ms % 3_600_000) / 60_000);
+  if (h >= 48) return `${Math.floor(h / 24)}d ${h % 24}h left`;
   return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
 }
 

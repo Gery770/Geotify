@@ -290,6 +290,35 @@ app.post('/:id/permanent', requireAdmin, ah(async (req, res) => {
   res.json({ claim: await getClaim(id) });
 }));
 
+// Admins: add days to a zone's timer (e.g. keep friends' zones alive until a demo).
+// Counts from the current expiry, or from now if the zone already lapsed.
+app.post('/:id/extend', requireAdmin, ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const days = Number(req.body?.days);
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new HttpError(400, 'Add between 1 and 365 days');
+  await tx(async (client) => {
+    const { rows: [claim] } = await client.query('SELECT * FROM claims WHERE id = $1 FOR UPDATE', [id]);
+    if (!claim) throw new HttpError(404, 'Zone not found');
+    if (new Date(claim.expires_at).getUTCFullYear() >= 9999) throw new HttpError(409, 'This zone is permanent already');
+    if (new Date(claim.expires_at) <= new Date()) {
+      // Lapsed: someone may have claimed the spot since.
+      const { rows } = await client.query(
+        `SELECT name FROM claims o
+          WHERE o.id <> $1 AND o.expires_at > now()
+            AND ST_Intersects(o.area, (SELECT area FROM claims WHERE id = $1))
+            AND NOT ST_Touches(o.area, (SELECT area FROM claims WHERE id = $1)) LIMIT 1`,
+        [id],
+      );
+      if (rows[0]) throw new HttpError(409, `This spot is now part of "${rows[0].name}"`);
+    }
+    await client.query(
+      `UPDATE claims SET expires_at = GREATEST(expires_at, now()) + make_interval(days => $2) WHERE id = $1`,
+      [id, days],
+    );
+  });
+  res.json({ claim: await getClaim(id) });
+}));
+
 // Give up a zone. Owner or admin.
 app.delete('/:id', requireAuth, ah(async (req, res) => {
   const id = intParam(req.params.id);

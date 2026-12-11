@@ -41,6 +41,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(null); // 'song' | 'edit' | 'qr' | 'request'
   const [tagline, setTagline] = useState('');
+  const [extendDays, setExtendDays] = useState(7);
 
   // The song and the playlist each have a player; you're "playing" if either is.
   const playingRef = useRef({ song: false, playlist: false });
@@ -317,6 +318,21 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
       <section className="footer-actions">
         {isAdmin && (
           <>
+            {!claim.permanent && (
+              <form
+                className="extend"
+                title="Add days to this zone's timer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run(() => api(`/claims/${claimId}/extend`, { method: 'POST', body: { days: Number(extendDays) } }),
+                    (r) => `Extended by ${extendDays} day${Number(extendDays) === 1 ? '' : 's'}: ${timeLeft(r.claim.expires_at)}`);
+                }}
+              >
+                <button className="btn small" disabled={busy || !(extendDays >= 1)}>＋ Extend</button>
+                <input type="number" min={1} max={365} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} aria-label="Days to add" />
+                <span className="muted small">days</span>
+              </form>
+            )}
             <button
               className="btn small"
               disabled={busy || expired}
