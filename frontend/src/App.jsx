@@ -4,6 +4,8 @@ import MapView from './MapView.jsx';
 import ZonePanel from './ZonePanel.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import AuthModal from './AuthModal.jsx';
+import ProfileModal from './ProfileModal.jsx';
+import Avatar from './Avatar.jsx';
 
 const TELEPORT_KEY = 'geotify.teleport';
 
@@ -37,6 +39,23 @@ function distanceToRing(lat, lng, ring) {
 }
 
 /** The admin's teleported position ({lat, lng}), or null to use real GPS. */
+/** Approximate area in m² of a polygon given as [{lat, lng}, ...]. */
+function polygonAreaM2(points) {
+  if (points.length < 3) return 0;
+  const lat0 = points[0].lat;
+  const kx = Math.cos((lat0 * Math.PI) / 180) * 111_320;
+  const ky = 110_540;
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    sum += (a.lng * kx) * (b.lat * ky) - (b.lng * kx) * (a.lat * ky);
+  }
+  return Math.abs(sum) / 2;
+}
+
+const fmtM2 = (n) => `${Math.round(n).toLocaleString('en-US')} m²`;
+
 function loadTeleport() {
   try {
     const t = JSON.parse(localStorage.getItem(TELEPORT_KEY));
@@ -55,6 +74,7 @@ export default function App() {
   const [quota, setQuota] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [flyTarget, setFlyTarget] = useState(null);
+  const [profileId, setProfileId] = useState(null); // whose profile is open
 
   // Location: real GPS, unless an admin has teleported (clicked a spot on the
   // map to stand there, for demos). "Reset location" goes back to GPS.
@@ -152,6 +172,14 @@ export default function App() {
     return () => navigator.geolocation.clearWatch(id);
   }, []);
 
+  // After a reload while teleported, start the map at the teleported spot.
+  useEffect(() => {
+    if (teleported && firstFix.current && !new URLSearchParams(window.location.search).get('zone')) {
+      firstFix.current = false;
+      setFlyTarget({ ...teleportPt, zoom: 17, key: Date.now() });
+    }
+  }, [teleported]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function teleportTo(pt) {
     setTeleportPt(pt);
     if (pt) localStorage.setItem(TELEPORT_KEY, JSON.stringify(pt));
@@ -175,8 +203,12 @@ export default function App() {
 
   // How far off your location might be, as the server will allow it.
   const [maxSlack, setMaxSlack] = useState(250);
+  const [maxArea, setMaxArea] = useState(20000);
   useEffect(() => {
-    api('/claims/rules').then((r) => setMaxSlack(r.presenceMaxSlackM)).catch(() => {});
+    api('/claims/rules').then((r) => {
+      setMaxSlack(r.presenceMaxSlackM);
+      setMaxArea(r.maxClaimAreaM2);
+    }).catch(() => {});
   }, []);
   const slack = Math.min(location?.accuracy || 0, maxSlack);
 
@@ -265,7 +297,23 @@ export default function App() {
     teleportTo(null);
   }
 
+  // Heartbeat: tell the server where we are so zones can show "Listening now".
+  // Every 20 s, and right away when we walk into or out of a zone.
+  const locRef = useRef(location);
+  locRef.current = location;
+  const hereKey = [...hereIds].sort().join(',');
+  useEffect(() => {
+    if (!user) return undefined;
+    const beat = () => {
+      if (locRef.current) api('/music/presence', { method: 'POST', body: locParams(locRef.current) }).catch(() => {});
+    };
+    beat();
+    const t = setInterval(beat, 20000);
+    return () => clearInterval(t);
+  }, [user?.id, hereKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const hereZone = claims.find((c) => hereIds.has(c.id));
+  const drawArea = useMemo(() => polygonAreaM2(drawPoints), [drawPoints]);
 
   return (
     <div className="app">
@@ -278,6 +326,7 @@ export default function App() {
         hereIds={hereIds}
         drawing={drawing || picking}
         drawPoints={drawPoints}
+        drawInvalid={drawing && drawArea > maxArea}
         onMapClick={onMapClick}
         flyTarget={flyTarget}
       />
@@ -313,7 +362,9 @@ export default function App() {
             <button className={`chip ${showAdmin ? 'on' : ''}`} onClick={() => { setShowAdmin(!showAdmin); setSelectedId(null); }}>Admin</button>
           )}
           {user ? (
-            <button className="chip" onClick={logout} title="Log out">{user.username} ⎋</button>
+            <button className="chip user-chip" onClick={() => setProfileId(user.id)} title="Your profile">
+              <Avatar user={user} size={24} /> {user.username}
+            </button>
           ) : (
             <button className="chip accent" onClick={() => setShowAuth(true)}>Log in</button>
           )}
@@ -353,10 +404,21 @@ export default function App() {
                 <strong>Tap the map to place corners</strong> around your spot. You must be inside it (or within your blue accuracy circle).
                 <span className="muted"> {drawPoints.length} corner{drawPoints.length === 1 ? '' : 's'}</span>
               </p>
+              {drawPoints.length >= 3 && (
+                <div className={`area-meter ${drawArea > maxArea ? 'over' : ''}`}>
+                  <div className="area-text">
+                    <span>Size: <strong>{fmtM2(drawArea)}</strong></span>
+                    <span className="muted">
+                      {drawArea > maxArea ? `Too big. Max ${fmtM2(maxArea)}` : `max ${fmtM2(maxArea)}`}
+                    </span>
+                  </div>
+                  <div className="area-track"><div className="area-fill" style={{ width: `${Math.min(100, (drawArea / maxArea) * 100)}%` }} /></div>
+                </div>
+              )}
               <div className="row">
                 <button className="btn ghost" onClick={cancelDrawing}>Cancel</button>
                 <button className="btn" disabled={!drawPoints.length} onClick={() => setDrawPoints((p) => p.slice(0, -1))}>Undo</button>
-                <button className="btn accent" disabled={drawPoints.length < 3} onClick={() => setNaming(true)}>Done</button>
+                <button className="btn accent" disabled={drawPoints.length < 3 || drawArea > maxArea} onClick={() => setNaming(true)}>Done</button>
               </div>
             </>
           ) : (
@@ -384,6 +446,7 @@ export default function App() {
           onChanged={onChanged}
           toast={toast}
           requireLogin={() => setShowAuth(true)}
+          onOpenProfile={setProfileId}
         />
       )}
 
@@ -393,6 +456,23 @@ export default function App() {
           onClose={() => setShowAdmin(false)}
           onChanged={onChanged}
           onShowZone={(z) => {
+            setShowAdmin(false);
+            setSelectedId(z.id);
+            setFlyTarget({ lat: z.lat, lng: z.lng, zoom: 18, key: Date.now() });
+          }}
+        />
+      )}
+
+      {profileId && (
+        <ProfileModal
+          userId={profileId}
+          me={user}
+          toast={toast}
+          onClose={() => setProfileId(null)}
+          onUserUpdated={(patch) => setUser((u) => ({ ...u, ...patch }))}
+          onLogout={() => { setProfileId(null); logout(); }}
+          onShowZone={(z) => {
+            setProfileId(null);
             setShowAdmin(false);
             setSelectedId(z.id);
             setFlyTarget({ lat: z.lat, lng: z.lng, zoom: 18, key: Date.now() });

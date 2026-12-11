@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { api, locParams, timeLeft, timeAgo } from './api.js';
 import TrackSearch from './TrackSearch.jsx';
+import Avatar from './Avatar.jsx';
 
 function Vote({ value, score, onVote, disabled, title }) {
   return (
@@ -30,11 +31,12 @@ function QrBlock({ claim }) {
   );
 }
 
-export default function ZonePanel({ claimId, user, location, quota, onClose, onChanged, toast, requireLogin }) {
+export default function ZonePanel({ claimId, user, location, quota, onClose, onChanged, toast, requireLogin, onOpenProfile }) {
   const [claim, setClaim] = useState(null);
   const [inside, setInside] = useState(false);
   const [now, setNow] = useState(null);
   const [requests, setRequests] = useState([]);
+  const [listeners, setListeners] = useState([]);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(null); // 'song' | 'edit' | 'qr' | 'request'
   const [tagline, setTagline] = useState('');
@@ -48,11 +50,13 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
   const load = useCallback(async () => {
     try {
       const params = locParams(location);
-      const [c, n, r] = await Promise.all([
+      const [c, n, r, l] = await Promise.all([
         api(`/claims/${claimId}`, { params }),
         api(`/music/claims/${claimId}/now`, { params }).catch(() => null),
         api(`/music/claims/${claimId}/requests`).catch(() => ({ requests: [] })),
+        api(`/music/claims/${claimId}/listeners`).catch(() => ({ listeners: [] })),
       ]);
+      setListeners(l.listeners);
       setClaim(c.claim);
       setInside(c.inside);
       setNow(n);
@@ -111,11 +115,29 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
         <h2>{claim.name}</h2>
         {claim.tagline && <p className="tagline">{claim.tagline}</p>}
         <div className="meta">
-          <span>by <strong>{claim.owner}</strong>{isOwner && ' (you)'}</span>
+          <span>by <button className="link name" onClick={() => onOpenProfile(claim.owner_id)}>{claim.owner}</button>{isOwner && ' (you)'}</span>
           <span className={expired ? 'error' : ''}>{timeLeft(claim.expires_at)}</span>
           <span className={`badge ${inside ? 'here' : ''}`}>{inside ? "You're here" : 'Not here'}</span>
         </div>
       </div>
+
+      <section className="listeners">
+        <h3>Listening now <span className="muted">({listeners.length})</span></h3>
+        {listeners.length === 0 ? (
+          <p className="muted small">Nobody's here right now.</p>
+        ) : (
+          <ul className="listener-list">
+            {listeners.map((p) => (
+              <li key={p.id}>
+                <button className="listener" onClick={() => onOpenProfile(p.id)} title={`View ${p.username}'s profile`}>
+                  <Avatar user={p} size={40} />
+                  <span>{p.id === user?.id ? 'You' : p.username}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="now">
         <h3>Now playing</h3>
@@ -225,7 +247,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
               <div className="track-meta">
                 <div className="track-name">{r.track_name}</div>
                 <div className="track-artist">{r.track_artist}</div>
-                <div className="muted small">by {r.requester} · {timeAgo(r.created_at)}</div>
+                <div className="muted small">by <button className="link name" onClick={() => onOpenProfile(r.requester_id)}>{r.requester}</button> · {timeAgo(r.created_at)}</div>
                 <div className="row-actions">
                   {canManage && (
                     <>

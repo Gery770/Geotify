@@ -5,7 +5,8 @@ let statusPromise;
 const getStatus = () => (statusPromise ??= api('/music/status').catch(() => ({ spotifySearch: false })));
 
 /** Search Spotify (or paste a track link) and pick a track. */
-export default function TrackSearch({ actionLabel, onPick, busy }) {
+/** `albums`: also accept album links (for profile favorites, not zone songs). */
+export default function TrackSearch({ actionLabel, onPick, busy, albums = false }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
@@ -22,7 +23,7 @@ export default function TrackSearch({ actionLabel, onPick, busy }) {
     setLoading(true);
     setError('');
     try {
-      const { tracks } = await api('/music/search', { params: { q } });
+      const { tracks } = await api('/music/search', { params: { q, albums: albums ? 1 : undefined } });
       setResults(tracks);
       if (!tracks.length) setError('No tracks found');
     } catch (err) {
@@ -39,7 +40,9 @@ export default function TrackSearch({ actionLabel, onPick, busy }) {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={searchEnabled ? 'Search Spotify or paste a track link' : 'Paste a Spotify track link'}
+          placeholder={searchEnabled
+            ? `Search Spotify or paste a song${albums ? '/album' : ''} link`
+            : `Paste a Spotify song${albums ? ' or album' : ''} link`}
         />
         <button className="btn" disabled={loading || !q.trim()}>{loading ? '…' : 'Find'}</button>
       </form>
@@ -53,7 +56,7 @@ export default function TrackSearch({ actionLabel, onPick, busy }) {
             {t.image ? <img src={t.image} alt="" /> : <div className="art-ph">♪</div>}
             <div className="track-meta">
               <div className="track-name">{t.name}</div>
-              <div className="track-artist">{t.artist}</div>
+              <div className="track-artist">{t.kind === 'album' ? 'Album' : ''}{t.kind === 'album' && t.artist ? ' · ' : ''}{t.artist}</div>
             </div>
             <button
               className="btn small accent"

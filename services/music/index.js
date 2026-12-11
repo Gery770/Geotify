@@ -1,8 +1,9 @@
 // music-service: Spotify search, the song playing in each zone, votes on it,
-// song requests, and automatic takeover. Mounted by the gateway at /api/music.
+// song requests, automatic takeover, favorites, profile stats, and who is
+// listening in each zone. Mounted by the gateway at /api/music.
 import {
   createApp, finish, start, ah, query, tx, config, HttpError,
-  requireAuth, optionalAuth, requirePresence, readLocation, isInsideClaim, intParam,
+  requireAuth, optionalAuth, requirePresence, readLocation, isInsideClaim, intParam, nearSql,
 } from '../common/index.js';
 
 const SERVICE = 'music';
@@ -63,7 +64,39 @@ function parseTrackId(input) {
   return m ? m[1] : null;
 }
 
+const ALBUM_RE = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?album\/|spotify:album:)([A-Za-z0-9]{22})/;
+
+/** An album link, or null. */
+function parseAlbumId(input) {
+  const m = String(input || '').match(ALBUM_RE);
+  return m ? m[1] : null;
+}
+
 const trackCache = new Map();
+const albumCache = new Map();
+
+async function resolveAlbum(albumId) {
+  if (!TRACK_ID_RE.test(albumId || '')) throw new HttpError(400, 'Invalid Spotify album');
+  if (albumCache.has(albumId)) return albumCache.get(albumId);
+  let album = null;
+  if (spotifyEnabled) {
+    try {
+      const a = await spotifyGet(`/albums/${albumId}`);
+      album = { id: a.id, kind: 'album', name: a.name, artist: (a.artists || []).map((x) => x.name).join(', '), image: a.images?.at(-1)?.url || a.images?.[0]?.url || null };
+    } catch (err) {
+      console.warn(`[${SERVICE}] album lookup via API failed, trying oEmbed: ${err.message}`);
+    }
+  }
+  if (!album) {
+    const url = `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/album/${albumId}`)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new HttpError(404, "Couldn't find that album on Spotify");
+    const data = await res.json();
+    album = { id: albumId, kind: 'album', name: data.title || 'Unknown album', artist: '', image: data.thumbnail_url || null };
+  }
+  albumCache.set(albumId, album);
+  return album;
+}
 
 /** Look up track details on the server, so names shown to everyone can't be faked. */
 async function resolveTrack(trackId) {
@@ -98,6 +131,9 @@ app.get('/search', ah(async (req, res) => {
   // A pasted link works with or without API credentials.
   const pastedId = parseTrackId(q);
   if (pastedId) return res.json({ tracks: [await resolveTrack(pastedId)] });
+  // Albums are only for profile favorites (?albums=1), never zone songs.
+  const albumId = req.query.albums ? parseAlbumId(q) : null;
+  if (albumId) return res.json({ tracks: [await resolveAlbum(albumId)] });
   if (!spotifyEnabled) {
     throw new HttpError(503, 'Spotify search is not configured on this server. Paste a Spotify track link instead.');
   }
@@ -127,7 +163,13 @@ async function songScore(db, claim) {
   return rows[0].s;
 }
 
-async function setSong(db, claimId, track, userId) {
+/** Make `track` the zone's song. `how`: owner | accepted | auto (for history and stats). */
+async function setSong(db, claimId, track, userId, how) {
+  await db.query(
+    `INSERT INTO song_history (claim_id, track_id, track_name, track_artist, set_by, how)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [claimId, track.id, track.name, track.artist || '', userId, how],
+  );
   await db.query(
     `UPDATE claims SET current_track_id = $2, current_track_name = $3, current_track_artist = $4,
             current_track_image = $5, current_set_by = $6, current_set_at = now()
@@ -178,7 +220,7 @@ app.put('/claims/:id/song', requireAuth, ah(async (req, res) => {
   await tx(async (client) => {
     const claim = await loadClaim(client, id, true);
     if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can set the song directly. Try a request instead.');
-    await setSong(client, id, track, req.user.id);
+    await setSong(client, id, track, req.user.id, 'owner');
     // If this song was also requested, that request is now fulfilled.
     await client.query(
       `UPDATE song_requests SET status = 'accepted', resolved_at = now()
@@ -202,9 +244,9 @@ app.post('/claims/:id/vote', requireAuth, ah(async (req, res) => {
       [id, claim.current_track_id, req.user.id]);
   } else {
     await query(
-      `INSERT INTO song_votes (claim_id, track_id, user_id, value) VALUES ($1, $2, $3, $4)
+      `INSERT INTO song_votes (claim_id, track_id, user_id, value, setter_id) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (claim_id, track_id, user_id) DO UPDATE SET value = EXCLUDED.value, created_at = now()`,
-      [id, claim.current_track_id, req.user.id, value],
+      [id, claim.current_track_id, req.user.id, value, claim.current_set_by],
     );
   }
   const score = await songScore({ query }, claim);
@@ -271,7 +313,7 @@ async function loadRequest(db, rid, lock = false) {
 async function fulfil(client, request, status) {
   await setSong(client, request.claim_id,
     { id: request.track_id, name: request.track_name, artist: request.track_artist, image: request.track_image },
-    request.requester_id);
+    request.requester_id, status);
   await client.query(
     'UPDATE song_requests SET status = $2, resolved_at = now() WHERE id = $1', [request.id, status]);
 }
@@ -340,6 +382,109 @@ app.delete('/requests/:rid', requireAuth, ah(async (req, res) => {
   if (request.requester_id !== req.user.id && req.user.role !== 'admin') throw new HttpError(403, 'Not your request');
   await query(`UPDATE song_requests SET status = 'removed', resolved_at = now() WHERE id = $1 AND status = 'open'`, [rid]);
   res.json({ ok: true });
+}));
+
+// --- Profiles: favorite song/album and stats --------------------------------
+
+async function favoriteFor(userId) {
+  const { rows: [f] } = await query(
+    'SELECT kind, spotify_id AS id, name, artist, image FROM favorites WHERE user_id = $1', [userId]);
+  return f || null;
+}
+
+// Set your favorite: { link } (a Spotify song or album link) or { kind, id }.
+app.put('/me/favorite', requireAuth, ah(async (req, res) => {
+  const { link, kind, id } = req.body || {};
+  let item;
+  if (link) {
+    const albumId = parseAlbumId(link);
+    const trackId = albumId ? null : parseTrackId(link);
+    if (!albumId && !trackId) throw new HttpError(400, 'Paste a Spotify song or album link');
+    item = albumId ? await resolveAlbum(albumId) : { ...(await resolveTrack(trackId)), kind: 'track' };
+  } else if (kind === 'album') {
+    item = await resolveAlbum(id);
+  } else {
+    item = { ...(await resolveTrack(id)), kind: 'track' };
+  }
+  await query(
+    `INSERT INTO favorites (user_id, kind, spotify_id, name, artist, image, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())
+     ON CONFLICT (user_id) DO UPDATE SET kind = EXCLUDED.kind, spotify_id = EXCLUDED.spotify_id,
+       name = EXCLUDED.name, artist = EXCLUDED.artist, image = EXCLUDED.image, updated_at = now()`,
+    [req.user.id, item.kind, item.id, item.name, item.artist || '', item.image],
+  );
+  res.json({ favorite: await favoriteFor(req.user.id) });
+}));
+
+app.delete('/me/favorite', requireAuth, ah(async (req, res) => {
+  await query('DELETE FROM favorites WHERE user_id = $1', [req.user.id]);
+  res.json({ ok: true });
+}));
+
+app.get('/users/:id/stats', ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const { rows: [s] } = await query(
+    `SELECT
+       -- upvotes from other people on songs this user put on, and on their requests
+       (SELECT count(*) FROM song_votes WHERE setter_id = $1 AND user_id <> $1 AND value = 1)
+       + (SELECT count(*) FROM request_votes rv JOIN song_requests r ON r.id = rv.request_id
+           WHERE r.requester_id = $1 AND rv.user_id <> $1 AND rv.value = 1) AS upvotes,
+       (SELECT count(*) FROM song_votes WHERE setter_id = $1 AND user_id <> $1 AND value = -1)
+       + (SELECT count(*) FROM request_votes rv JOIN song_requests r ON r.id = rv.request_id
+           WHERE r.requester_id = $1 AND rv.user_id <> $1 AND rv.value = -1) AS downvotes,
+       (SELECT count(*) FROM song_history WHERE set_by = $1) AS songs_played,
+       (SELECT count(*) FROM song_history WHERE set_by = $1 AND how = 'auto') AS takeovers,
+       (SELECT count(*) FROM song_requests WHERE requester_id = $1) AS requests`,
+    [id],
+  );
+  res.json({
+    upvotesReceived: Number(s.upvotes),
+    downvotesReceived: Number(s.downvotes),
+    songsPlayed: Number(s.songs_played),
+    takeoversWon: Number(s.takeovers),
+    requestsMade: Number(s.requests),
+    favorite: await favoriteFor(id),
+  });
+}));
+
+// --- Who is listening where --------------------------------------------------
+// Open apps send a heartbeat with their location every ~20 s. We work out
+// which zone they're in and remember it; a zone's "Listening now" list is
+// everyone whose last heartbeat (within 60 s) put them there.
+
+const LISTENER_WINDOW = "interval '60 seconds'";
+
+app.post('/presence', requireAuth, ah(async (req, res) => {
+  const loc = readLocation(req);
+  let claimId = null;
+  if (loc) {
+    const { rows } = await query(
+      `SELECT id FROM claims
+        WHERE expires_at > now() AND ${nearSql('area', '$1', '$2', '$3')}
+        ORDER BY ST_Distance(area::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography), ST_Area(area)
+        LIMIT 1`,
+      [loc.lng, loc.lat, loc.slack],
+    );
+    claimId = rows[0]?.id ?? null;
+  }
+  await query(
+    `INSERT INTO presence (user_id, claim_id, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (user_id) DO UPDATE SET claim_id = EXCLUDED.claim_id, updated_at = now()`,
+    [req.user.id, claimId],
+  );
+  res.json({ claimId });
+}));
+
+app.get('/claims/:id/listeners', ah(async (req, res) => {
+  const { rows } = await query(
+    `SELECT u.id, u.username, u.avatar_version, u.role
+       FROM presence p JOIN users u ON u.id = p.user_id
+      WHERE p.claim_id = $1 AND p.updated_at > now() - ${LISTENER_WINDOW}
+        AND u.show_presence AND NOT u.banned
+      ORDER BY p.updated_at DESC LIMIT 50`,
+    [intParam(req.params.id)],
+  );
+  res.json({ listeners: rows.map((r) => ({ id: r.id, username: r.username, avatarVersion: r.avatar_version, role: r.role })) });
 }));
 
 finish(app, SERVICE);

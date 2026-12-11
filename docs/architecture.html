@@ -164,7 +164,7 @@
       <tr><td><code>gateway</code></td><td>Deployment + NodePort Service (<code>30080</code>)</td><td>3</td><td>The only way in from outside. nginx serves the app and routes <code>/api/*</code>.</td></tr>
       <tr><td><code>auth</code>, <code>claims</code>, <code>music</code>, <code>admin</code></td><td>Deployment + ClusterIP Service (<code>3000</code>)</td><td>3 each</td><td>Stateless, so any replica can answer any request. Kubernetes load-balances across them and replaces crashed pods.</td></tr>
       <tr><td><code>postgres</code></td><td>StatefulSet + PersistentVolumeClaim (1 Gi)</td><td>1</td><td>A database can't scale by copying it. The volume keeps data when the pod restarts.</td></tr>
-      <tr><td><code>geotify-config</code></td><td>ConfigMap</td><td>–</td><td>Game rules: 3 claims a day, 48 h zone lifetime, takeover at +5 votes, 250 m accuracy allowance.</td></tr>
+      <tr><td><code>geotify-config</code></td><td>ConfigMap</td><td>–</td><td>Game rules: 3 claims a day, 48 h zone lifetime, zones up to 20,000 m², takeover at +5 votes, 250 m accuracy allowance.</td></tr>
       <tr><td><code>geotify-secrets</code></td><td>Secret</td><td>–</td><td>DB password, JWT signing key, admin login, Spotify keys. Created from <code>.env</code>, never in Git.</td></tr>
       <tr><td><code>db-init</code></td><td>ConfigMap</td><td>–</td><td><code>db/init.sql</code>. Postgres runs it to create the tables the first time it starts.</td></tr>
     </tbody>
@@ -180,9 +180,9 @@ const NODES = {
   osm:     { x: 30,  y: 70,  w: 190, h: 92,  title: 'OpenStreetMap', sub: ['Map tiles'], kind: 'ext', tag: 'INTERNET' },
   embed:   { x: 30,  y: 590, w: 190, h: 92,  title: 'Spotify Player', sub: ['Embedded iframe'], kind: 'ext', tag: 'INTERNET' },
   gateway: { x: 290, y: 305, w: 180, h: 140, title: 'gateway', sub: ['nginx · React app', 'NodePort :30080'], pods: 3 },
-  auth:    { x: 545, y: 62,  w: 200, h: 106, title: 'auth', sub: ['Accounts · logins (JWT)'], pods: 3 },
+  auth:    { x: 545, y: 62,  w: 200, h: 106, title: 'auth', sub: ['Accounts · profiles'], pods: 3 },
   claims:  { x: 545, y: 222, w: 200, h: 106, title: 'claims', sub: ['Zones · limits · expiry'], pods: 3 },
-  music:   { x: 545, y: 382, w: 200, h: 106, title: 'music', sub: ['Songs · votes · requests'], pods: 3 },
+  music:   { x: 545, y: 382, w: 200, h: 106, title: 'music', sub: ['Songs · votes · listeners'], pods: 3 },
   admin:   { x: 545, y: 542, w: 200, h: 106, title: 'admin', sub: ['Reports · moderation'], pods: 3 },
   db:      { x: 815, y: 290, w: 175, h: 170, title: 'postgres', sub: ['PostgreSQL 16', '+ PostGIS', '1 Gi volume'], pods: 1, kind: 'db' },
   config:  { x: 815, y: 560, w: 175, h: 92,  title: 'ConfigMap + Secret', sub: ['Rules · passwords · keys'], kind: 'cfg' },
@@ -237,7 +237,7 @@ const FLOWS = [
     sub: 'Claire draws her coffee shop on the map.',
     steps: [
       { e: ['gw', 'claims'], n: ['browser', 'gateway', 'claims'], t: 'Claire taps corners around her shop. The app sends the shape plus her location and its accuracy to <code>POST /api/claims</code>.' },
-      { e: ['dbClaims'], n: ['claims', 'db'], t: 'PostGIS checks the shape: edges must not cross, it must be under 1 km², and Claire must be inside it (or her accuracy circle must reach it).' },
+      { e: ['dbClaims'], n: ['claims', 'db'], t: 'PostGIS checks the shape: edges must not cross, it must be under 20,000 m² (about a city block), and Claire must be inside it (or her accuracy circle must reach it).' },
       { e: ['dbClaims'], n: ['claims', 'db'], t: 'It must not overlap anyone\'s active zone (<code>ST_Intersects</code>), and Claire must have one of her <b>3 daily claims</b> left.' },
       { e: ['dbClaims', 'claims', 'gw'], dir: -1, n: ['browser', 'gateway', 'claims', 'db'], t: 'Saved in one transaction. The zone is hers for <b>48 hours</b>, and reclaiming it costs another daily claim.' },
     ],
@@ -274,6 +274,17 @@ const FLOWS = [
     ],
   },
   {
+    id: 'people', name: 'Listeners & profiles',
+    sub: 'John sees who else is in the Art Center and taps their face.',
+    steps: [
+      { e: ['gw', 'music'], n: ['browser', 'gateway', 'music'], t: 'Every 20 s, each open app sends a <b>heartbeat</b> with its location to <code>/api/music/presence</code>.' },
+      { e: ['dbMusic'], n: ['music', 'db'], t: '<b>music</b> uses PostGIS to work out which zone that is and records it. Anyone who hid themselves in settings is skipped.' },
+      { e: ['dbMusic', 'music', 'gw'], dir: -1, n: ['browser', 'gateway', 'music', 'db'], t: 'The zone panel lists everyone whose last heartbeat (under 60 s ago) put them here: <b>Listening now</b>.' },
+      { e: ['gw', 'auth', 'claims', 'music'], n: ['browser', 'gateway', 'auth', 'claims', 'music'], t: 'John taps a face. The profile is built from <b>three services at once</b>: auth (picture, bio, streak), claims (zones), music (favorite, upvotes, takeovers).' },
+      { e: ['dbAuth', 'dbClaims', 'dbMusic'], n: ['auth', 'claims', 'music', 'db'], t: 'Each service only reads its own tables. If one is down, the profile still shows the rest.' },
+    ],
+  },
+  {
     id: 'admin', name: 'Moderation',
     sub: 'Gery handles a report about a daycare.',
     steps: [
@@ -288,9 +299,9 @@ const FLOWS = [
 
 const CARDS = [
   { n: 'gateway', dot: '', what: 'nginx · port 80 · NodePort 30080', items: ['Serves the built React + Leaflet app', 'Routes <code>/api/auth|claims|music|admin</code> to each service by name', 'The only service reachable from outside'], meta: 'Image: geotify/gateway:1.0 (multi-stage: node build → nginx)' },
-  { n: 'auth', dot: '', what: 'Node.js + Express · port 3000', items: ['Sign up and log in (bcrypt password hashes)', 'Issues JWT tokens that every service can check', 'Creates the admin account from the Secret'], meta: 'Owns table: users' },
-  { n: 'claims', dot: '', what: 'Node.js + Express · port 3000', items: ['Draw zones as polygons (PostGIS geometry)', 'Presence: inside, or within your GPS accuracy', 'No overlaps · 3 claims a day · 48 h expiry · reclaim'], meta: 'Owns tables: claims, claim_actions' },
-  { n: 'music', dot: '', what: 'Node.js + Express · port 3000', items: ['Spotify search and link lookup (app-only token)', 'Current song, up/down votes, request queue', 'Automatic takeover at +5 net votes'], meta: 'Owns tables: song_votes, song_requests, request_votes' },
+  { n: 'auth', dot: '', what: 'Node.js + Express · port 3000', items: ['Sign up, log in, change password (bcrypt hashes)', 'Issues JWT tokens that every service can check', 'Profiles: picture, bio, daily streaks'], meta: 'Owns tables: users, avatars, user_days' },
+  { n: 'claims', dot: '', what: 'Node.js + Express · port 3000', items: ['Draw zones as polygons (PostGIS geometry), up to 20,000 m²', 'Presence: inside, or within your GPS accuracy', 'No overlaps · 3 claims a day · 48 h expiry · reclaim'], meta: 'Owns tables: claims, claim_actions' },
+  { n: 'music', dot: '', what: 'Node.js + Express · port 3000', items: ['Spotify search and link lookup (app-only token)', 'Current song, votes, requests, takeover at +5', 'Who is listening in each zone · favorites · song stats'], meta: 'Owns tables: song_votes, song_requests, request_votes, song_history, favorites, presence' },
   { n: 'admin', dot: '', what: 'Node.js + Express · port 3000', items: ['Users report zones and songs', 'Admins remove songs, clear requests, ban or unban', 'Stats for the moderation panel'], meta: 'Owns table: reports' },
   { n: 'postgres', dot: 'db', what: 'PostgreSQL 16 + PostGIS · port 5432', items: ['Single source of truth for every service', 'PostGIS answers "is this point in this shape?"', 'Data on a 1 Gi PersistentVolume'], meta: 'StatefulSet, 1 replica' },
   { n: 'Spotify + OpenStreetMap', dot: 'ext', what: 'Outside services', items: ['Map tiles load straight from OpenStreetMap (free, no key)', 'Audio plays in Spotify\'s embedded player', 'music calls the Spotify Web API (or oEmbed if no key is set)'], meta: 'Nothing to host or scale for these' },

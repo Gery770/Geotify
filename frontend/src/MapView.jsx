@@ -36,7 +36,7 @@ function styleFor(claim, { selectedId, userId, hereIds }) {
 }
 
 export default function MapView({
-  claims, selectedId, onSelect, user, location, hereIds, drawing, drawPoints, onMapClick, flyTarget,
+  claims, selectedId, onSelect, user, location, hereIds, drawing, drawPoints, drawInvalid, onMapClick, flyTarget,
 }) {
   const initial = useRef(location ? [location.lat, location.lng] : [39.5, -98.35]);
   return (
@@ -79,9 +79,9 @@ export default function MapView({
 
       {drawing && drawPoints.length > 0 && (
         <>
-          <Polyline positions={drawPoints.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#c6f432', weight: 3, dashArray: '4 6' }} />
+          <Polyline positions={drawPoints.map((p) => [p.lat, p.lng])} pathOptions={{ color: drawInvalid ? '#ff6b6b' : '#c6f432', weight: 3, dashArray: '4 6' }} />
           {drawPoints.length >= 3 && (
-            <Polygon positions={drawPoints.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#c6f432', weight: 0, fillOpacity: 0.2 }} interactive={false} />
+            <Polygon positions={drawPoints.map((p) => [p.lat, p.lng])} pathOptions={{ color: drawInvalid ? '#ff6b6b' : '#c6f432', fillColor: drawInvalid ? '#ff6b6b' : '#c6f432', weight: 0, fillOpacity: 0.2 }} interactive={false} />
           )}
           {drawPoints.map((p, i) => (
             <CircleMarker key={i} center={[p.lat, p.lng]} radius={5} pathOptions={{ color: '#0f1419', weight: 2, fillColor: '#c6f432', fillOpacity: 1 }} interactive={false} />

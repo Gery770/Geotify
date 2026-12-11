@@ -12,7 +12,7 @@ data:
   CLAIMS_PER_DAY: "3"        # zones a user can create or reclaim per day (UTC)
   CLAIM_TTL_HOURS: "48"      # a zone expires this long after its last (re)claim
   TAKEOVER_MARGIN: "5"       # a request needs this many more net votes than the current song
-  MAX_CLAIM_AREA_M2: "1000000"
+  MAX_CLAIM_AREA_M2: "20000"  # largest zone, about a city block
   # Location accuracy allowance: you count as "in" a zone if your accuracy
   # circle reaches it, up to this many meters (laptops on Wi-Fi are often 100-300 m off).
   PRESENCE_MAX_SLACK_M: "250"

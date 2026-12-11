@@ -114,6 +114,7 @@ app.get('/rules', (req, res) => {
     claimTtlHours: config.claimTtlHours,
     takeoverMargin: config.takeoverMargin,
     presenceMaxSlackM: config.presenceMaxSlackM,
+    maxClaimAreaM2: config.maxClaimAreaM2,
   });
 });
 
@@ -133,6 +134,25 @@ app.get('/at', ah(async (req, res) => {
 
 app.get('/quota', requireAuth, ah(async (req, res) => {
   res.json(await quotaFor(req.user));
+}));
+
+// Zone stats for a profile page.
+app.get('/users/:id/stats', ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const { rows: [s] } = await query(
+    `SELECT count(*) FILTER (WHERE action = 'create')::int AS zones_claimed,
+            count(*) FILTER (WHERE action = 'reclaim')::int AS reclaims
+       FROM claim_actions WHERE user_id = $1`,
+    [id],
+  );
+  const { rows: active } = await query(
+    `SELECT c.id, c.name, c.tagline, c.expires_at, c.current_track_name,
+            ST_Y(ST_Centroid(c.area)) AS center_lat, ST_X(ST_Centroid(c.area)) AS center_lng
+       FROM claims c WHERE c.owner_id = $1 AND c.expires_at > now()
+      ORDER BY c.last_claimed_at DESC LIMIT 20`,
+    [id],
+  );
+  res.json({ zonesClaimed: s.zones_claimed, reclaims: s.reclaims, activeZones: active });
 }));
 
 // Zones the logged-in user owns, including expired ones they can reclaim.
@@ -174,7 +194,7 @@ app.post('/', requireAuth, ah(async (req, res) => {
     );
     if (!shape.valid) throw new HttpError(400, "The zone's edges cross each other. Try drawing it again.");
     if (shape.m2 > config.maxClaimAreaM2) {
-      throw new HttpError(400, `That zone is too big (max ${(config.maxClaimAreaM2 / 1e6).toFixed(2)} km²)`);
+      throw new HttpError(400, `That zone is too big: ${Math.round(shape.m2).toLocaleString('en-US')} m² (max ${config.maxClaimAreaM2.toLocaleString('en-US')} m²)`);
     }
     if (shape.m2 < 25) throw new HttpError(400, 'That zone is too small');
     if (!shape.contains_user) {

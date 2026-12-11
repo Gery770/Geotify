@@ -4,6 +4,7 @@ import express from 'express';
 import pg from 'pg';
 import jwt from 'jsonwebtoken';
 import os from 'node:os';
+import { MIGRATIONS } from './migrations.js';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -11,7 +12,7 @@ export const config = {
   claimsPerDay: Number(process.env.CLAIMS_PER_DAY || 3),
   claimTtlHours: Number(process.env.CLAIM_TTL_HOURS || 48),
   takeoverMargin: Number(process.env.TAKEOVER_MARGIN || 5),
-  maxClaimAreaM2: Number(process.env.MAX_CLAIM_AREA_M2 || 1_000_000), // 1 km²
+  maxClaimAreaM2: Number(process.env.MAX_CLAIM_AREA_M2 || 20_000), // about a city block
   presenceMaxSlackM: Number(process.env.PRESENCE_MAX_SLACK_M ?? 250),
 };
 
@@ -71,7 +72,7 @@ export const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)
 export function createApp(service) {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '512kb' })); // room for a profile picture
   app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
@@ -103,8 +104,22 @@ export function finish(app, service) {
   });
 }
 
+/** Apply common/migrations.js. Replicas take turns via an advisory lock. */
+async function migrate(service) {
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock(42)');
+    for (const sql of MIGRATIONS) await client.query(sql);
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(42)').catch(() => {});
+    client.release();
+  }
+  console.log(`[${service}] schema up to date (${MIGRATIONS.length} migration steps checked)`);
+}
+
 export async function start(app, service, init) {
   await waitForDb(service);
+  await migrate(service);
   if (init) await init();
   app.listen(config.port, () => console.log(`[${service}] listening on :${config.port}`));
 }
@@ -131,7 +146,23 @@ async function loadUser(req) {
   const user = rows[0];
   if (!user) throw new HttpError(401, 'Account no longer exists');
   if (user.banned) throw new HttpError(403, 'This account has been banned');
+  recordActiveDay(user.id);
   return user;
+}
+
+// Remember each (user, UTC day) once per pod, for streaks and "days played".
+const seenToday = new Set();
+function recordActiveDay(userId) {
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `${userId}:${day}`;
+  if (seenToday.has(key)) return;
+  if (seenToday.size > 50_000) seenToday.clear();
+  seenToday.add(key);
+  query('INSERT INTO user_days (user_id, day) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, day])
+    .catch((err) => {
+      seenToday.delete(key);
+      console.warn('could not record active day:', err.message);
+    });
 }
 
 export const optionalAuth = ah(async (req, res, next) => {

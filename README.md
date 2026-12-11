@@ -30,9 +30,9 @@ For an interactive version with animated request flows, open [`docs/architecture
 | Service | Responsibility | Tables it owns |
 |---|---|---|
 | **gateway** (`frontend/`) | React + Leaflet map (OpenStreetMap tiles), nginx reverse proxy | — |
-| **auth** | Sign up, log in, JWT tokens, seeds the admin account | `users` |
+| **auth** | Sign up, log in, JWT tokens, profiles (picture, bio, streaks), password changes, seeds the admin account | `users`, `avatars`, `user_days` |
 | **claims** | Drawing zones (polygons), presence checks, daily claim limit, expiry, reclaiming | `claims`, `claim_actions` |
-| **music** | Spotify search/link lookup, now playing, votes, requests, automatic takeover | `song_votes`, `song_requests`, `request_votes` |
+| **music** | Spotify search/link lookup, now playing, votes, requests, automatic takeover, favorites, "Listening now" | `song_votes`, `song_requests`, `request_votes`, `song_history`, `favorites`, `presence` |
 | **admin** | Reports, removing songs, clearing requests, bans | `reports` |
 
 Every service is stateless (logins are JWTs and data lives in Postgres), so
@@ -46,14 +46,18 @@ each runs as a 3-replica Deployment. Every API response carries an
 | `CLAIMS_PER_DAY` | 3 | Zones you can create **or reclaim** per UTC day |
 | `CLAIM_TTL_HOURS` | 48 | A zone expires this long after its last (re)claim |
 | `TAKEOVER_MARGIN` | 5 | A request auto-replaces the song when its net votes ≥ max(current song's score, 0) + 5 |
-| `MAX_CLAIM_AREA_M2` | 1,000,000 | Largest zone allowed (1 km²) |
+| `MAX_CLAIM_AREA_M2` | 20,000 | Largest zone allowed (about a city block). The app shows the size live while you draw. |
+| `PRESENCE_MAX_SLACK_M` | 250 | You count as in a zone if your location's accuracy circle reaches it, up to this many meters |
 
 - You must be standing inside a zone to claim it, listen to it, vote, or request.
 - Zones can't overlap active zones. Expired zones disappear and free up the spot.
 - Owners can set the song directly, accept or reject requests, edit the tagline, and print a QR code.
 - Admins can moderate from anywhere: remove songs, clear requests, ban users, delete zones.
 
-**Teleport mode** (top-right button) lets you click the map to set where you are. Use it for demos.
+**Teleport** (admins only, top right): click it, then click the map, and that spot is your location until you press **Reset location**. Use it for demos.
+
+**Profiles:** click your name (top right) for your profile: picture, bio, favorite song or album, streak, and stats. Change your password or hide yourself from "Listening now" there.
+Each zone lists who is **listening now** (apps send a location heartbeat every 20 s); tap anyone to see their profile.
 Browsers only share real GPS location on `https://` pages or on `localhost`.
 
 ## Spotify
@@ -104,7 +108,8 @@ cd ..\frontend; npm install; npm run dev   # http://localhost:5173, proxies /api
 ## Project layout
 
 ```
-db/init.sql               schema (loaded into a ConfigMap, run on first DB start)
+db/init.sql               base schema (loaded into a ConfigMap, run on first DB start)
+services/common/migrations.js  later schema changes, applied by every service at startup
 services/common/          shared code: DB pool, JWT auth, presence check
 services/<svc>/           index.js + Dockerfile for auth, claims, music, admin
 frontend/                 React app, nginx.conf, Dockerfile (the gateway image)
