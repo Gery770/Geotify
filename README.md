@@ -56,7 +56,7 @@ each runs as a 3-replica Deployment. Every API response carries an
 
 **Admin powers:** admins can make a zone **permanent** (a checkbox when drawing, or *∞ Make permanent* on any zone) and **lock in** a zone's song (*🔐 Lock in song*): that closes requests, stops takeovers, and stops the owner changing it until an admin unlocks it.
 
-**Spotify playback:** players use Spotify's iFrame API. A takeover swaps the song in place for everyone in the zone; the player reports play/pause (an equalizer badge in *Listening now*) and when it's only playing a 30-second preview, which means the browser isn't logged in to Spotify, so we show a *Log in to Spotify* prompt. Zone owners can also add a public **playlist** next to the voted song.
+**Spotify playback:** players use Spotify's iFrame API. A takeover swaps the song in place for everyone in the zone; the player reports play/pause (an equalizer badge in *Listening now*) and when it's only playing a 30-second preview, which means the browser isn't logged in to Spotify, so we show a *Log in to Spotify* prompt. Zone owners can also add a public **playlist** next to the voted song: search for one or paste its link.
 
 **Drawing a zone:** click to add corners, drag a corner to move it, right-click (or long-press on a phone) to remove it. The outline must be one solid shape: edges that cross are rejected.
 
@@ -69,7 +69,7 @@ Browsers only share real GPS location on `https://` pages or on `localhost`.
 ## Spotify
 
 - **Playback** uses Spotify's embed player through its iFrame API. Users logged in to Spotify in that browser hear full songs; everyone else hears 30-second previews.
-- **Song search** is optional. Without keys, users paste a Spotify song link (Share → Copy Song Link) and the server looks it up through Spotify's public oEmbed endpoint. Playlists always work by link.
+- **Song search** is optional. Without keys, users paste a Spotify song link (Share → Copy Song Link) and the server looks it up through Spotify's public oEmbed endpoint. Playlists can be searched (with keys) or pasted as a link.
 - **Turning on search** (Spotify's *Personal* tier):
   1. The Spotify account that owns the app needs **Premium**, or every API call returns 403.
   2. At <https://developer.spotify.com/dashboard>, **Create app**. Redirect URI: `http://127.0.0.1:8080/callback` (required by the form; Geotify never uses it). API: **Web API**.

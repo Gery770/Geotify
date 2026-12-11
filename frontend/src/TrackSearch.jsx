@@ -5,8 +5,11 @@ let statusPromise;
 const getStatus = () => (statusPromise ??= api('/music/status').catch(() => ({ spotifySearch: false })));
 
 /** Search Spotify (or paste a track link) and pick a track. */
-/** `albums`: also accept album links (for profile favorites, not zone songs). */
-export default function TrackSearch({ actionLabel, onPick, busy, albums = false }) {
+/**
+ * `albums`: also accept album links (for profile favorites, not zone songs).
+ * `playlists`: search playlists instead of songs (for zone playlists).
+ */
+export default function TrackSearch({ actionLabel, onPick, busy, albums = false, playlists = false }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
@@ -26,7 +29,7 @@ export default function TrackSearch({ actionLabel, onPick, busy, albums = false 
     setLoading(true);
     setError('');
     try {
-      const { tracks } = await api('/music/search', { params: { q: text, albums: albums ? 1 : undefined } });
+      const { tracks } = await api('/music/search', { params: { q: text, albums: albums ? 1 : undefined, playlists: playlists ? 1 : undefined } });
       if (mine !== seq.current) return;
       setResults(tracks);
       if (!tracks.length) setError('No results');
@@ -53,14 +56,16 @@ export default function TrackSearch({ actionLabel, onPick, busy, albums = false 
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={searchEnabled
-            ? `Search Spotify or paste a song${albums ? '/album' : ''} link`
-            : `Paste a Spotify song${albums ? ' or album' : ''} link`}
+          placeholder={playlists
+            ? (searchEnabled ? 'Search playlists or paste a playlist link' : 'Paste a Spotify playlist link')
+            : searchEnabled
+              ? `Search Spotify or paste a song${albums ? '/album' : ''} link`
+              : `Paste a Spotify song${albums ? ' or album' : ''} link`}
         />
         <button className="btn" disabled={loading || !q.trim()}>{loading ? '…' : 'Find'}</button>
       </form>
       {!searchEnabled && (
-        <p className="hint">In Spotify, use Share → Copy Song Link, then paste it here.</p>
+        <p className="hint">In Spotify, use Share → {playlists ? 'Copy link to playlist' : 'Copy Song Link'}, then paste it here.</p>
       )}
       {error && <p className="error">{error}</p>}
       <ul className="track-list">
@@ -69,7 +74,7 @@ export default function TrackSearch({ actionLabel, onPick, busy, albums = false 
             {t.image ? <img src={t.image} alt="" /> : <div className="art-ph">♪</div>}
             <div className="track-meta">
               <div className="track-name">{t.name}</div>
-              <div className="track-artist">{t.kind === 'album' ? 'Album' : ''}{t.kind === 'album' && t.artist ? ' · ' : ''}{t.artist}</div>
+              <div className="track-artist">{t.kind === 'album' ? 'Album' : t.kind === 'playlist' ? 'Playlist' : ''}{(t.kind === 'album' || t.kind === 'playlist') && t.artist ? ' · ' : ''}{t.artist}</div>
             </div>
             <button
               className="btn small accent"

@@ -122,13 +122,24 @@ const albumCache = new Map();
  * playlists to new apps.
  */
 async function resolvePlaylist(link) {
-  const m = String(link || '').match(PLAYLIST_RE);
+  const bare = String(link || '').trim();
+  const m = TRACK_ID_RE.test(bare) ? [bare, bare] : bare.match(PLAYLIST_RE);
   if (!m) throw new HttpError(400, 'Paste a Spotify playlist link (Share → Copy link to playlist)');
   const url = `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/playlist/${m[1]}`)}`;
   const res = await fetch(url);
   if (!res.ok) throw new HttpError(404, "Couldn't find that playlist. Is it public?");
   const data = await res.json();
-  return { id: m[1], name: data.title || 'Playlist', image: data.thumbnail_url || null };
+  return { id: m[1], kind: 'playlist', name: data.title || 'Playlist', artist: '', image: data.thumbnail_url || null };
+}
+
+function simplifyPlaylist(p) {
+  return {
+    id: p.id,
+    kind: 'playlist',
+    name: p.name,
+    artist: p.owner?.display_name ? `by ${p.owner.display_name}` : '',
+    image: p.images?.at(-1)?.url || p.images?.[0]?.url || null,
+  };
 }
 
 async function resolveAlbum(albumId) {
@@ -184,6 +195,20 @@ app.get('/search', ah(async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (!q) return res.json({ tracks: [] });
   // A pasted link works with or without API credentials.
+  // Playlist mode (?playlists=1) is for zone playlists: only playlists come back.
+  if (req.query.playlists) {
+    if (PLAYLIST_RE.test(q)) return res.json({ tracks: [await resolvePlaylist(q)] });
+    if (!spotifyEnabled) throw new HttpError(503, 'Spotify search is not configured on this server. Paste a Spotify playlist link instead.');
+    const cacheKey = `playlist:${q.toLowerCase()}`;
+    const hit = searchCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return res.json({ tracks: hit.results });
+    const data = await spotifyGet(`/search?type=playlist&limit=10&q=${encodeURIComponent(q)}`);
+    // Spotify's playlist results can contain nulls; skip them.
+    const results = (data.playlists?.items || []).filter((p) => p?.id).map(simplifyPlaylist);
+    if (searchCache.size > 500) searchCache.clear();
+    searchCache.set(cacheKey, { at: Date.now(), results });
+    return res.json({ tracks: results });
+  }
   const pastedId = parseTrackId(q);
   if (pastedId) return res.json({ tracks: [await resolveTrack(pastedId)] });
   // Albums are only for profile favorites (?albums=1), never zone songs.
@@ -478,7 +503,9 @@ app.put('/claims/:id/playlist', requireAuth, ah(async (req, res) => {
   const id = intParam(req.params.id);
   const claim = await loadClaim({ query }, id);
   if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can set the playlist');
-  const playlist = req.body?.link ? await resolvePlaylist(req.body.link) : null;
+  // { id } from search, { link } pasted, or { link: null } to remove.
+  const source = req.body?.id || req.body?.link;
+  const playlist = source ? await resolvePlaylist(source) : null;
   await query('UPDATE claims SET playlist_id = $2, playlist_name = $3, playlist_image = $4 WHERE id = $1',
     [id, playlist?.id ?? null, playlist?.name ?? null, playlist?.image ?? null]);
   res.json({ playlist });

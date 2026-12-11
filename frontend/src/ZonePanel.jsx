@@ -41,7 +41,6 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(null); // 'song' | 'edit' | 'qr' | 'request'
   const [tagline, setTagline] = useState('');
-  const [playlistLink, setPlaylistLink] = useState('');
 
   // The song and the playlist each have a player; you're "playing" if either is.
   const playingRef = useRef({ song: false, playlist: false });
@@ -201,8 +200,8 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
             {(!now?.locked || isAdmin) && (
               <button className={tab === 'song' ? 'on' : ''} onClick={() => setTab(tab === 'song' ? null : 'song')}>Set song</button>
             )}
+            <button className={tab === 'playlist' ? 'on' : ''} onClick={() => setTab(tab === 'playlist' ? null : 'playlist')}>Set playlist</button>
             {isOwner && <button className={tab === 'edit' ? 'on' : ''} onClick={() => { setTagline(claim.tagline); setTab(tab === 'edit' ? null : 'edit'); }}>Tagline</button>}
-            <button className={tab === 'playlist' ? 'on' : ''} onClick={() => { setPlaylistLink(''); setTab(tab === 'playlist' ? null : 'playlist'); }}>Playlist</button>
             {isOwner && <button className={tab === 'qr' ? 'on' : ''} onClick={() => setTab(tab === 'qr' ? null : 'qr')}>QR code</button>}
             {isOwner && !claim.permanent && (
               <button
@@ -235,26 +234,22 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
           )}
           {tab === 'qr' && <QrBlock claim={claim} />}
           {tab === 'playlist' && (
-            <form
-              className="stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                run(() => api(`/music/claims/${claimId}/playlist`, { method: 'PUT', body: { link: playlistLink } }), (r) => `Playlist set: ${r.playlist.name}`)
-                  .then((r) => r !== false && setTab(null));
-              }}
-            >
-              <p className="hint">Add a playlist people can play here, next to the voted song. In Spotify: Share → Copy link to playlist. It must be public.</p>
-              <div className="row">
-                <input value={playlistLink} onChange={(e) => setPlaylistLink(e.target.value)} placeholder="https://open.spotify.com/playlist/…" />
-                <button className="btn accent" disabled={busy || !playlistLink.trim()}>Set</button>
-              </div>
+            <div className="stack">
+              <p className="hint">A playlist people can play here, next to the voted song. It has to be public.</p>
+              <TrackSearch
+                playlists
+                actionLabel="Use"
+                busy={busy}
+                onPick={(p) => run(() => api(`/music/claims/${claimId}/playlist`, { method: 'PUT', body: { id: p.id } }), (r) => `Playlist set: ${r.playlist.name}`)
+                  .then((r) => { if (r !== false) setTab(null); return r; })}
+              />
               {now?.playlist && (
                 <button type="button" className="btn small ghost" disabled={busy}
                   onClick={() => run(() => api(`/music/claims/${claimId}/playlist`, { method: 'PUT', body: { link: null } }), 'Playlist removed').then((r) => r !== false && setTab(null))}>
                   Remove "{now.playlist.name}"
                 </button>
               )}
-            </form>
+            </div>
           )}
         </section>
       )}
