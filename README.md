@@ -56,7 +56,7 @@ each runs as a 3-replica Deployment. Every API response carries an
 
 **Admin powers:** admins can make a zone **permanent** (a checkbox when drawing, or *∞ Make permanent* on any zone) and **lock in** a zone's song (*🔐 Lock in song*): that closes requests, stops takeovers, and stops the owner changing it until an admin unlocks it.
 
-**Spotify playback:** players use Spotify's iFrame API. A takeover swaps the song in place for everyone in the zone; the player reports play/pause (an equalizer badge in *Listening now*) and when it's only playing a 30-second preview, which means the browser isn't logged in to Spotify, so we show a *Log in to Spotify* prompt. Zone owners can also add a public **playlist** next to the voted song: search for one or paste its link.
+**Spotify playback:** players use Spotify's iFrame API. A takeover swaps the song in place for everyone in the zone; the player reports play/pause (an equalizer badge in *Listening now*) and when it's only playing a 30-second preview, which means the browser isn't logged in to Spotify, so we show a *Log in to Spotify* prompt. Zoomed out, every zone shows as a **pin with its song's album art** (overlapping pins group with a count); clicking one flies to the zone and opens it. Zone owners can also add a public **playlist** next to the voted song: search for one or paste its link.
 
 **Drawing a zone:** click to add corners, drag a corner to move it, right-click (or long-press on a phone) to remove it. The outline must be one solid shape: edges that cross are rejected.
 

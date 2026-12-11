@@ -276,3 +276,19 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 @media (prefers-reduced-motion: reduce) { .eq i { animation: none; height: 7px; } }
 
 .banner a { color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* Song pins (zones seen from far away) */
+.ping-icon { background: none; border: 0; }
+.ping { position: relative; width: 46px; height: 58px; cursor: pointer; --pin: #7d8a99; }
+.ping.song { --pin: #b18cff; }
+.ping.mine { --pin: #c6f432; }
+.ping-bubble { position: absolute; left: 0; top: 0; width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--pin); background: #0f1419; overflow: hidden; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); transition: transform 0.15s ease; }
+.ping-bubble img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ping-note { color: var(--pin); font-size: 1.2rem; font-weight: 800; }
+.ping-tip { position: absolute; left: 50%; top: 42px; width: 0; height: 0; transform: translateX(-50%); border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 14px solid var(--pin); }
+.ping:hover .ping-bubble { transform: scale(1.1); }
+.ping-pulse { position: absolute; left: 0; top: 0; width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--pin); animation: ping-pulse 2s ease-out infinite; pointer-events: none; }
+@keyframes ping-pulse { from { transform: scale(1); opacity: 0.8; } to { transform: scale(1.9); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ping-pulse { animation: none; opacity: 0; } }
+.ping-count { position: absolute; right: -6px; top: -6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #0f1419; color: var(--pin); border: 2px solid var(--pin); font: 800 0.75rem/18px system-ui, sans-serif; text-align: center; }
+.ping.group .ping-bubble { box-shadow: 4px 4px 0 -1px #0f1419, 5px 5px 0 0 var(--pin), 0 4px 12px rgba(0, 0, 0, 0.45); }

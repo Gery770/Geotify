@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Circle, Marker, Tooltip, useMap, useMapEvents,
@@ -57,6 +57,123 @@ function FlyTo({ target }) {
   return null;
 }
 
+// --- Song pins -------------------------------------------------------------
+// Zones are small (a city block at most), so from far away they're invisible.
+// Below PIN_MAX_ZOOM every zone also gets a pin showing its current song's
+// album art; clicking it flies to the zone and opens it.
+const PIN_MAX_ZOOM = 16;
+const pinIcons = new Map();
+
+const groupIcons = new Map();
+
+/** A pin for several overlapping zones: the top zone's art plus a count. */
+function groupIcon(lead, count, userId) {
+  const key = `g|${lead.id}|${count}|${lead.current_track_image || ''}|${lead.owner_id === userId}`;
+  if (groupIcons.has(key)) return groupIcons.get(key);
+  const base = pinIcon(lead, userId, true).options.html.cloneNode(true);
+  base.classList.add('group');
+  base.appendChild(Object.assign(document.createElement('span'), { className: 'ping-count', textContent: String(count) }));
+  const icon = L.divIcon({ html: base, className: 'ping-icon', iconSize: [46, 58], iconAnchor: [23, 58], tooltipAnchor: [0, -54] });
+  groupIcons.set(key, icon);
+  return icon;
+}
+
+/**
+ * Greedy grouping in screen pixels: zones whose pins would overlap at this
+ * zoom share one pin. Zones with a song lead their group.
+ */
+function groupPins(map, claims, radiusPx = 54) {
+  const ranked = [...claims].sort((a, b) => Number(Boolean(b.current_track_id)) - Number(Boolean(a.current_track_id)) || a.id - b.id);
+  const groups = [];
+  for (const c of ranked) {
+    const pt = map.latLngToLayerPoint([c.center_lat, c.center_lng]);
+    const g = groups.find((x) => x.pt.distanceTo(pt) < radiusPx);
+    if (g) g.members.push(c);
+    else groups.push({ pt, members: [c] });
+  }
+  return groups;
+}
+
+function pinIcon(claim, userId, template = false) {
+  const kind = claim.owner_id === userId ? 'mine' : claim.current_track_id ? 'song' : 'empty';
+  const art = claim.current_track_image || '';
+  const key = `${template ? 't' : claim.id}|${kind}|${art}`; // one element per pin: Leaflet inserts this exact node
+  if (pinIcons.has(key)) return pinIcons.get(key);
+  // Build the element with the DOM (not an HTML string), so URLs can't inject markup.
+  const el = document.createElement('div');
+  el.className = `ping ${kind}`;
+  if (claim.current_track_id) el.appendChild(Object.assign(document.createElement('span'), { className: 'ping-pulse' }));
+  const bubble = Object.assign(document.createElement('div'), { className: 'ping-bubble' });
+  if (art) bubble.appendChild(Object.assign(document.createElement('img'), { src: art, alt: '' }));
+  else bubble.appendChild(Object.assign(document.createElement('span'), { className: 'ping-note', textContent: '♪' }));
+  el.appendChild(bubble);
+  el.appendChild(Object.assign(document.createElement('span'), { className: 'ping-tip' }));
+  const icon = L.divIcon({ html: el, className: 'ping-icon', iconSize: [46, 58], iconAnchor: [23, 58], tooltipAnchor: [0, -54] });
+  pinIcons.set(key, icon);
+  return icon;
+}
+
+function SongPins({ claims, userId, onOpen }) {
+  const map = useMap();
+  const [zoom, setZoom] = useState(map.getZoom());
+  useMapEvents({ zoomend: () => setZoom(map.getZoom()) });
+  if (zoom >= PIN_MAX_ZOOM) return null;
+  return groupPins(map, claims).map(({ members }) => {
+    if (members.length === 1) return <ZonePin key={`pin-${members[0].id}`} claim={members[0]} userId={userId} onOpen={onOpen} />;
+    const lead = members[0];
+    const bounds = L.latLngBounds(members.map((m) => [m.center_lat, m.center_lng]));
+    return (
+      <Marker
+        key={`group-${members.map((m) => m.id).join('-')}`}
+        position={bounds.getCenter()}
+        icon={groupIcon(lead, members.length, userId)}
+        riseOnHover
+        eventHandlers={{
+          // Zoom in far enough to pull the group apart.
+          click: () => map.flyToBounds(bounds.pad(0.5), { maxZoom: Math.min(map.getZoom() + 4, PIN_MAX_ZOOM - 1), duration: 1 }),
+        }}
+      >
+        <Tooltip direction="top">
+          <strong>{members.length} zones</strong>
+          <br />
+          {members.slice(0, 4).map((m) => m.name).join(', ')}{members.length > 4 ? '…' : ''}
+        </Tooltip>
+      </Marker>
+    );
+  });
+}
+
+function ZonePin({ claim: c, userId, onOpen }) {
+  const map = useMap();
+  return (
+    <Marker
+      key={`pin-${c.id}`}
+      position={[c.center_lat, c.center_lng]}
+      icon={pinIcon(c, userId)}
+      riseOnHover
+      eventHandlers={{
+        click: () => {
+          // Fit the zone, leaving room for the zone panel at the bottom on phones.
+          const narrow = window.innerWidth < 760;
+          map.flyToBounds(L.latLngBounds(toLatLngs(c.area)), {
+            paddingTopLeft: [40, 90],
+            paddingBottomRight: narrow ? [40, Math.round(window.innerHeight * 0.5)] : [440, 40],
+            maxZoom: 18,
+            duration: 1.2,
+          });
+          onOpen(c.id);
+        },
+      }}
+    >
+      <Tooltip direction="top">
+        <strong>{c.name}</strong>
+        <br />
+        {c.current_track_id ? `♪ ${c.current_track_name}${c.current_track_artist ? ` · ${c.current_track_artist}` : ''}` : 'No song yet'}
+      </Tooltip>
+    </Marker>
+  );
+}
+
 function styleFor(claim, { selectedId, userId, hereIds }) {
   const mine = claim.owner_id === userId;
   const here = hereIds.has(claim.id);
@@ -113,6 +230,8 @@ export default function MapView({
           </Tooltip>
         </Polygon>
       ))}
+
+      {!drawing && <SongPins claims={claims} userId={user?.id} onOpen={onSelect} />}
 
       {drawing && drawPoints.length > 0 && (
         <>
