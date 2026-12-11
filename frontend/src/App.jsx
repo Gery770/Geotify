@@ -81,6 +81,18 @@ function selfIntersects(points) {
   return false;
 }
 
+/**
+ * On http://<ip>:30080 or http://ec2-a-b-c-d.<region>.compute.amazonaws.com:30080
+ * the browser won't share location. The same server also answers on
+ * https://a-b-c-d.sslip.io (see scripts/ec2-expose.sh), so link there.
+ */
+function secureUrl() {
+  if (window.isSecureContext) return null;
+  const h = window.location.hostname;
+  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/) || h.match(/^ec2-(\d+)-(\d+)-(\d+)-(\d+)\./);
+  return m ? `https://${m.slice(1, 5).join('-')}.sslip.io${window.location.pathname}${window.location.search}` : null;
+}
+
 const fmtM2 = (n) => `${Math.round(n).toLocaleString('en-US')} m²`;
 
 function loadTeleport() {
@@ -408,7 +420,12 @@ export default function App() {
       {picking ? (
         <div className="banner pick">Click anywhere on the map to teleport there. Press Esc to cancel.</div>
       ) : (
-        gpsError && !teleported && <div className="banner">{gpsError}</div>
+        gpsError && !teleported && (
+          <div className="banner">
+            {gpsError}
+            {secureUrl() && <> <a href={secureUrl()}>Open the secure (HTTPS) version</a></>}
+          </div>
+        )
       )}
 
       {!drawing && !selectedId && !showAdmin && (
