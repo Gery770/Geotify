@@ -102,6 +102,7 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [flyTarget, setFlyTarget] = useState(null);
   const [profileId, setProfileId] = useState(null); // whose profile is open
+  const [playing, setPlaying] = useState(false); // is a zone's Spotify player playing?
 
   // Location: real GPS, unless an admin has teleported (clicked a spot on the
   // map to stand there, for demos). "Reset location" goes back to GPS.
@@ -334,12 +335,12 @@ export default function App() {
   useEffect(() => {
     if (!user) return undefined;
     const beat = () => {
-      if (locRef.current) api('/music/presence', { method: 'POST', body: locParams(locRef.current) }).catch(() => {});
+      if (locRef.current) api('/music/presence', { method: 'POST', body: { ...locParams(locRef.current), playing } }).catch(() => {});
     };
     beat();
     const t = setInterval(beat, 20000);
     return () => clearInterval(t);
-  }, [user?.id, hereKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id, hereKey, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hereZone = claims.find((c) => hereIds.has(c.id));
   const drawArea = useMemo(() => polygonAreaM2(drawPoints), [drawPoints]);
@@ -489,6 +490,7 @@ export default function App() {
           toast={toast}
           requireLogin={() => setShowAuth(true)}
           onOpenProfile={setProfileId}
+          onPlayback={({ playing: p }) => setPlaying(p)}
         />
       )}
 

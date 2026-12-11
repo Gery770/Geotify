@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, timeLeft } from './api.js';
 import Avatar from './Avatar.jsx';
 import TrackSearch from './TrackSearch.jsx';
-import SpotifyHint from './SpotifyHint.jsx';
+import SpotifyEmbed from './SpotifyEmbed.jsx';
 
 /** Center-crop an image file to a 256x256 JPEG data URL. */
 function resizeImage(file, size = 256) {
@@ -155,17 +155,7 @@ export default function ProfileModal({ userId, me, onClose, onShowZone, onUserUp
             <section>
               <h3>{fav?.kind === 'album' ? 'Favorite album' : 'Favorite song'}</h3>
               {fav ? (
-                <>
-                <iframe
-                  className="player"
-                  title="Favorite on Spotify"
-                  src={`https://open.spotify.com/embed/${fav.kind}/${fav.id}?utm_source=generator&theme=0`}
-                  height={fav.kind === 'album' ? 152 : 80}
-                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                  loading="lazy"
-                />
-                <SpotifyHint />
-                </>
+                <SpotifyEmbed key={`${fav.kind}:${fav.id}`} kind={fav.kind} id={fav.id} height={fav.kind === 'album' ? 152 : 80} title={`${fav.name} on Spotify`} />
               ) : (
                 <p className="muted small">{isMe ? 'Pick a song or album that sums you up.' : 'Nothing picked yet.'}</p>
               )}

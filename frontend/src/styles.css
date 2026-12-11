@@ -258,3 +258,19 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 .draw-bar label.check { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
 .draw-bar label.check input { width: auto; }
 .hint a { color: var(--accent); }
+
+/* Spotify iFrame API player */
+.player-host { margin-top: 12px; border-radius: 12px; overflow: hidden; background: var(--panel-2); }
+.player-host iframe { display: block; width: 100%; border: 0; border-radius: 12px; }
+.hint.spotify-warn { color: #ffd166; background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.35); border-radius: 10px; padding: 8px 10px; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+
+/* Listening now: who is actually playing */
+.avatar-ring { position: relative; display: inline-flex; border-radius: 50%; }
+.listener.playing .avatar-ring { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.eq { position: absolute; right: -4px; bottom: -4px; display: flex; align-items: flex-end; gap: 1px; height: 14px; padding: 2px 3px; border-radius: 6px; background: var(--accent); }
+.eq i { width: 2px; background: var(--accent-ink); animation: eq 0.9s ease-in-out infinite; }
+.eq i:nth-child(2) { animation-delay: -0.3s; }
+.eq i:nth-child(3) { animation-delay: -0.6s; }
+@keyframes eq { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+@media (prefers-reduced-motion: reduce) { .eq i { animation: none; height: 7px; } }

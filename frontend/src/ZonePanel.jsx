@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { api, locParams, timeLeft, timeAgo } from './api.js';
 import TrackSearch from './TrackSearch.jsx';
 import Avatar from './Avatar.jsx';
-import SpotifyHint from './SpotifyHint.jsx';
+import SpotifyEmbed from './SpotifyEmbed.jsx';
 
 function Vote({ value, score, onVote, disabled, title }) {
   return (
@@ -32,7 +32,7 @@ function QrBlock({ claim }) {
   );
 }
 
-export default function ZonePanel({ claimId, user, location, quota, onClose, onChanged, toast, requireLogin, onOpenProfile }) {
+export default function ZonePanel({ claimId, user, location, quota, onClose, onChanged, toast, requireLogin, onOpenProfile, onPlayback }) {
   const [claim, setClaim] = useState(null);
   const [inside, setInside] = useState(false);
   const [now, setNow] = useState(null);
@@ -41,6 +41,14 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(null); // 'song' | 'edit' | 'qr' | 'request'
   const [tagline, setTagline] = useState('');
+  const [playlistLink, setPlaylistLink] = useState('');
+
+  // The song and the playlist each have a player; you're "playing" if either is.
+  const playingRef = useRef({ song: false, playlist: false });
+  const reportPlayback = (which) => ({ playing }) => {
+    playingRef.current[which] = playing;
+    onPlayback?.({ playing: playingRef.current.song || playingRef.current.playlist });
+  };
   const [notFound, setNotFound] = useState(false);
 
   const isOwner = user && claim && claim.owner_id === user.id;
@@ -132,8 +140,12 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
           <ul className="listener-list">
             {listeners.map((p) => (
               <li key={p.id}>
-                <button className="listener" onClick={() => onOpenProfile(p.id)} title={`View ${p.username}'s profile`}>
-                  <Avatar user={p} size={40} />
+                <button className={`listener ${p.playing ? 'playing' : ''}`} onClick={() => onOpenProfile(p.id)}
+                  title={`${p.username}${p.playing ? ' is playing music here' : ' is here'}. View profile`}>
+                  <span className="avatar-ring">
+                    <Avatar user={p} size={40} />
+                    {p.playing && <span className="eq" aria-label="playing"><i /><i /><i /></span>}
+                  </span>
                   <span>{p.id === user?.id ? 'You' : p.username}</span>
                 </button>
               </li>
@@ -162,23 +174,26 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
               />
             </div>
             {now.canPlay ? (
-              <iframe
-                className="player"
-                title="Spotify player"
-                src={`https://open.spotify.com/embed/track/${track.id}?utm_source=generator&theme=0`}
-                height="152"
-                allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                loading="lazy"
-              />
+              <SpotifyEmbed id={track.id} title={`${track.name} on Spotify`} onPlayback={reportPlayback('song')} />
             ) : (
               <p className="locked">🔒 Walk into this zone to listen.</p>
             )}
-            {now.canPlay && <SpotifyHint />}
           </>
         ) : (
           <p className="muted">No song yet. {canManage ? 'Pick one below.' : 'Request one!'}</p>
         )}
       </section>
+
+      {now?.playlist && (
+        <section className="playlist">
+          <h3>Zone playlist</h3>
+          {now.canPlay ? (
+            <SpotifyEmbed kind="playlist" id={now.playlist.id} height={352} title={`${now.playlist.name} on Spotify`} onPlayback={reportPlayback('playlist')} />
+          ) : (
+            <p className="locked">🔒 {now.playlist.name}: walk into this zone to listen.</p>
+          )}
+        </section>
+      )}
 
       {canManage && (
         <section className="tools">
@@ -187,6 +202,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
               <button className={tab === 'song' ? 'on' : ''} onClick={() => setTab(tab === 'song' ? null : 'song')}>Set song</button>
             )}
             {isOwner && <button className={tab === 'edit' ? 'on' : ''} onClick={() => { setTagline(claim.tagline); setTab(tab === 'edit' ? null : 'edit'); }}>Tagline</button>}
+            <button className={tab === 'playlist' ? 'on' : ''} onClick={() => { setPlaylistLink(''); setTab(tab === 'playlist' ? null : 'playlist'); }}>Playlist</button>
             {isOwner && <button className={tab === 'qr' ? 'on' : ''} onClick={() => setTab(tab === 'qr' ? null : 'qr')}>QR code</button>}
             {isOwner && !claim.permanent && (
               <button
@@ -218,6 +234,28 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
             </form>
           )}
           {tab === 'qr' && <QrBlock claim={claim} />}
+          {tab === 'playlist' && (
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(() => api(`/music/claims/${claimId}/playlist`, { method: 'PUT', body: { link: playlistLink } }), (r) => `Playlist set: ${r.playlist.name}`)
+                  .then((r) => r !== false && setTab(null));
+              }}
+            >
+              <p className="hint">Add a playlist people can play here, next to the voted song. In Spotify: Share → Copy link to playlist. It must be public.</p>
+              <div className="row">
+                <input value={playlistLink} onChange={(e) => setPlaylistLink(e.target.value)} placeholder="https://open.spotify.com/playlist/…" />
+                <button className="btn accent" disabled={busy || !playlistLink.trim()}>Set</button>
+              </div>
+              {now?.playlist && (
+                <button type="button" className="btn small ghost" disabled={busy}
+                  onClick={() => run(() => api(`/music/claims/${claimId}/playlist`, { method: 'PUT', body: { link: null } }), 'Playlist removed').then((r) => r !== false && setTab(null))}>
+                  Remove "{now.playlist.name}"
+                </button>
+              )}
+            </form>
+          )}
         </section>
       )}
 

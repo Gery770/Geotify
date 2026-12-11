@@ -56,7 +56,7 @@ each runs as a 3-replica Deployment. Every API response carries an
 
 **Admin powers:** admins can make a zone **permanent** (a checkbox when drawing, or *∞ Make permanent* on any zone) and **lock in** a zone's song (*🔐 Lock in song*): that closes requests, stops takeovers, and stops the owner changing it until an admin unlocks it.
 
-**Spotify playback:** Spotify's embedded player plays full songs when the browser is logged in to Spotify, and 30-second previews otherwise. The app can't see your Spotify login (the player runs on Spotify's site), so under each player there's a *Log in to Spotify* link.
+**Spotify playback:** players use Spotify's iFrame API. A takeover swaps the song in place for everyone in the zone; the player reports play/pause (an equalizer badge in *Listening now*) and when it's only playing a 30-second preview, which means the browser isn't logged in to Spotify, so we show a *Log in to Spotify* prompt. Zone owners can also add a public **playlist** next to the voted song.
 
 **Drawing a zone:** click to add corners, drag a corner to move it, right-click (or long-press on a phone) to remove it. The outline must be one solid shape: edges that cross are rejected.
 
@@ -68,9 +68,15 @@ Browsers only share real GPS location on `https://` pages or on `localhost`.
 
 ## Spotify
 
-- **Playback** uses Spotify's embed player. Users logged in to Spotify in that browser hear full songs; everyone else hears a preview.
-- **Song search** is optional. Without credentials, users paste a Spotify track link (Share → Copy Song Link), and the server looks it up through Spotify's public oEmbed endpoint.
-  To turn on search, create an app at <https://developer.spotify.com/dashboard> and put the Client ID and Secret in `.env`. This uses the app-only *Client Credentials* flow, so users never log in to Spotify and the 5-user Development Mode limit doesn't apply.
+- **Playback** uses Spotify's embed player through its iFrame API. Users logged in to Spotify in that browser hear full songs; everyone else hears 30-second previews.
+- **Song search** is optional. Without keys, users paste a Spotify song link (Share → Copy Song Link) and the server looks it up through Spotify's public oEmbed endpoint. Playlists always work by link.
+- **Turning on search** (Spotify's *Personal* tier):
+  1. The Spotify account that owns the app needs **Premium**, or every API call returns 403.
+  2. At <https://developer.spotify.com/dashboard>, **Create app**. Redirect URI: `http://127.0.0.1:8080/callback` (required by the form; Geotify never uses it). API: **Web API**.
+  3. In the app's **Settings**, copy the Client ID and the Client Secret into `.env` as `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`. Never commit `.env`.
+  4. Run `scripts/deploy.ps1` (or `.sh`). It loads `.env` into the `geotify-secrets` Secret and restarts the pods.
+- Search uses the app-only *Client Credentials* flow, which Spotify allows for public data like search. Users never log in to Spotify through Geotify, so the 5-user allowlist doesn't apply to them.
+- Following Spotify's rules: searches are cached for 10 minutes; a `429 QUOTA_EXCEEDED` pauses API calls (no automatic retries), other 429s wait for `Retry-After` and retry at most 3 times; results are credited to Spotify.
 
 ## Run it locally (Windows, Docker Desktop + Minikube)
 

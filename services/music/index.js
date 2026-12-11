@@ -37,13 +37,48 @@ async function getSpotifyToken() {
   return spotifyToken.value;
 }
 
-async function spotifyGet(path) {
+// Spotify's rules for Personal-tier apps: on 429 with reason QUOTA_EXCEEDED,
+// stop calling (no automatic retries); on any other 429, wait Retry-After and
+// retry a few times at most. A 403 usually means the app owner lacks Premium.
+let pausedUntil = 0;
+
+async function spotifyGet(path, attempt = 1) {
+  if (Date.now() < pausedUntil) {
+    throw new HttpError(503, 'Spotify search is paused for a while (usage limit reached). You can still paste a Spotify link.');
+  }
   const token = await getSpotifyToken();
   const res = await fetch(`https://api.spotify.com/v1${path}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.status === 401) spotifyToken = null;
-  if (!res.ok) throw new HttpError(502, `Spotify returned ${res.status}`);
-  return res.json();
+  if (res.ok) return res.json();
+
+  const retryAfter = Number(res.headers.get('retry-after')) || 30;
+  if (res.status === 429) {
+    const body = await res.json().catch(() => ({}));
+    if (body?.error?.reason === 'QUOTA_EXCEEDED') {
+      pausedUntil = Date.now() + retryAfter * 1000;
+      console.warn(`[${SERVICE}] Spotify quota exceeded; pausing API calls for ${retryAfter}s`);
+      throw new HttpError(503, 'Spotify search is paused for a while (usage limit reached). You can still paste a Spotify link.');
+    }
+    if (attempt <= 3 && retryAfter <= 5) {
+      await new Promise((r) => setTimeout(r, retryAfter * 1000));
+      return spotifyGet(path, attempt + 1);
+    }
+    throw new HttpError(503, 'Spotify is busy right now. Try again in a moment, or paste a Spotify link.');
+  }
+  if (res.status === 401) {
+    spotifyToken = null;
+    if (attempt === 1) return spotifyGet(path, 2);
+  }
+  if (res.status === 403) {
+    console.warn(`[${SERVICE}] Spotify returned 403: the app owner's account may need Premium`);
+    throw new HttpError(502, "Spotify refused the request. The Spotify account that owns this app needs Premium. Pasting a link still works.");
+  }
+  if (res.status === 404) throw new HttpError(404, "Couldn't find that on Spotify");
+  throw new HttpError(502, `Spotify had a problem (${res.status}). Try again, or paste a Spotify link.`);
 }
+
+// Recent searches, so typing the same thing twice doesn't use quota twice.
+const searchCache = new Map(); // key -> { at, results }
+const SEARCH_TTL_MS = 10 * 60_000;
 
 function simplifyTrack(t) {
   return {
@@ -72,8 +107,29 @@ function parseAlbumId(input) {
   return m ? m[1] : null;
 }
 
+const PLAYLIST_RE = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/|spotify:playlist:)([A-Za-z0-9]{22})/;
+
+function simplifyAlbum(a) {
+  return { id: a.id, kind: 'album', name: a.name, artist: (a.artists || []).map((x) => x.name).join(', '), image: a.images?.at(-1)?.url || a.images?.[0]?.url || null };
+}
+
 const trackCache = new Map();
 const albumCache = new Map();
+
+/**
+ * Playlists are looked up through oEmbed only: it works for every public
+ * playlist, while the Web API no longer serves Spotify's own editorial
+ * playlists to new apps.
+ */
+async function resolvePlaylist(link) {
+  const m = String(link || '').match(PLAYLIST_RE);
+  if (!m) throw new HttpError(400, 'Paste a Spotify playlist link (Share → Copy link to playlist)');
+  const url = `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/playlist/${m[1]}`)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new HttpError(404, "Couldn't find that playlist. Is it public?");
+  const data = await res.json();
+  return { id: m[1], name: data.title || 'Playlist', image: data.thumbnail_url || null };
+}
 
 async function resolveAlbum(albumId) {
   if (!TRACK_ID_RE.test(albumId || '')) throw new HttpError(400, 'Invalid Spotify album');
@@ -81,8 +137,7 @@ async function resolveAlbum(albumId) {
   let album = null;
   if (spotifyEnabled) {
     try {
-      const a = await spotifyGet(`/albums/${albumId}`);
-      album = { id: a.id, kind: 'album', name: a.name, artist: (a.artists || []).map((x) => x.name).join(', '), image: a.images?.at(-1)?.url || a.images?.[0]?.url || null };
+      album = simplifyAlbum(await spotifyGet(`/albums/${albumId}`));
     } catch (err) {
       console.warn(`[${SERVICE}] album lookup via API failed, trying oEmbed: ${err.message}`);
     }
@@ -137,10 +192,20 @@ app.get('/search', ah(async (req, res) => {
   if (!spotifyEnabled) {
     throw new HttpError(503, 'Spotify search is not configured on this server. Paste a Spotify track link instead.');
   }
-  const data = await spotifyGet(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`);
+  const types = req.query.albums ? 'track,album' : 'track';
+  const cacheKey = `${types}:${q.toLowerCase()}`;
+  const hit = searchCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return res.json({ tracks: hit.results });
+  const data = await spotifyGet(`/search?type=${types}&limit=10&q=${encodeURIComponent(q)}`);
   const tracks = (data.tracks?.items || []).filter(Boolean).map(simplifyTrack);
   tracks.forEach((t) => trackCache.set(t.id, t));
-  res.json({ tracks });
+  const albums = (data.albums?.items || []).filter(Boolean).map(simplifyAlbum);
+  albums.forEach((a) => albumCache.set(a.id, a));
+  // Songs first, then a few albums (favorites only).
+  const results = [...tracks, ...albums.slice(0, 5)];
+  if (searchCache.size > 500) searchCache.clear();
+  searchCache.set(cacheKey, { at: Date.now(), results });
+  res.json({ tracks: results });
 }));
 
 // --- Helpers -------------------------------------------------------------
@@ -212,6 +277,7 @@ app.get('/claims/:id/now', optionalAuth, ah(async (req, res) => {
     myVote,
     canPlay: inside,
     locked: claim.song_locked,
+    playlist: claim.playlist_id ? { id: claim.playlist_id, name: claim.playlist_name, image: claim.playlist_image } : null,
     takeoverTarget: takeoverTarget(score),
   });
 }));
@@ -407,6 +473,17 @@ app.delete('/requests/:rid', requireAuth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Owner (or admin) sets a playlist for the zone, or clears it with { link: null }.
+app.put('/claims/:id/playlist', requireAuth, ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const claim = await loadClaim({ query }, id);
+  if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can set the playlist');
+  const playlist = req.body?.link ? await resolvePlaylist(req.body.link) : null;
+  await query('UPDATE claims SET playlist_id = $2, playlist_name = $3, playlist_image = $4 WHERE id = $1',
+    [id, playlist?.id ?? null, playlist?.name ?? null, playlist?.image ?? null]);
+  res.json({ playlist });
+}));
+
 // --- Profiles: favorite song/album and stats --------------------------------
 
 async function favoriteFor(userId) {
@@ -490,24 +567,25 @@ app.post('/presence', requireAuth, ah(async (req, res) => {
     );
     claimId = rows[0]?.id ?? null;
   }
+  const playing = Boolean(claimId && req.body?.playing === true);
   await query(
-    `INSERT INTO presence (user_id, claim_id, updated_at) VALUES ($1, $2, now())
-     ON CONFLICT (user_id) DO UPDATE SET claim_id = EXCLUDED.claim_id, updated_at = now()`,
-    [req.user.id, claimId],
+    `INSERT INTO presence (user_id, claim_id, playing, updated_at) VALUES ($1, $2, $3, now())
+     ON CONFLICT (user_id) DO UPDATE SET claim_id = EXCLUDED.claim_id, playing = EXCLUDED.playing, updated_at = now()`,
+    [req.user.id, claimId, playing],
   );
   res.json({ claimId });
 }));
 
 app.get('/claims/:id/listeners', ah(async (req, res) => {
   const { rows } = await query(
-    `SELECT u.id, u.username, u.avatar_version, u.role
+    `SELECT u.id, u.username, u.avatar_version, u.role, p.playing
        FROM presence p JOIN users u ON u.id = p.user_id
       WHERE p.claim_id = $1 AND p.updated_at > now() - ${LISTENER_WINDOW}
         AND u.show_presence AND NOT u.banned
-      ORDER BY p.updated_at DESC LIMIT 50`,
+      ORDER BY p.playing DESC, p.updated_at DESC LIMIT 50`,
     [intParam(req.params.id)],
   );
-  res.json({ listeners: rows.map((r) => ({ id: r.id, username: r.username, avatarVersion: r.avatar_version, role: r.role })) });
+  res.json({ listeners: rows.map((r) => ({ id: r.id, username: r.username, avatarVersion: r.avatar_version, role: r.role, playing: r.playing })) });
 }));
 
 finish(app, SERVICE);

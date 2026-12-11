@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 
 let statusPromise;
@@ -17,22 +17,35 @@ export default function TrackSearch({ actionLabel, onPick, busy, albums = false 
     getStatus().then((s) => setSearchEnabled(s.spotifySearch));
   }, []);
 
-  async function search(e) {
+  const seq = useRef(0); // ignore answers to searches that were overtaken by newer ones
+
+  async function search(e, text = q) {
     e?.preventDefault();
-    if (!q.trim()) return;
+    if (!text.trim()) return;
+    const mine = ++seq.current;
     setLoading(true);
     setError('');
     try {
-      const { tracks } = await api('/music/search', { params: { q, albums: albums ? 1 : undefined } });
+      const { tracks } = await api('/music/search', { params: { q: text, albums: albums ? 1 : undefined } });
+      if (mine !== seq.current) return;
       setResults(tracks);
-      if (!tracks.length) setError('No tracks found');
+      if (!tracks.length) setError('No results');
     } catch (err) {
+      if (mine !== seq.current) return;
       setError(err.message);
       setResults([]);
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }
+
+  // With Spotify search on, results update as you type (links still need Find).
+  useEffect(() => {
+    const text = q.trim();
+    if (!searchEnabled || text.length < 3 || /spotify[.:]/.test(text)) return undefined;
+    const t = setTimeout(() => search(null, text), 500); // wait for a pause in typing to save quota
+    return () => clearTimeout(t);
+  }, [q, searchEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="track-search">
@@ -73,6 +86,7 @@ export default function TrackSearch({ actionLabel, onPick, busy, albums = false 
           </li>
         ))}
       </ul>
+      {results.length > 0 && <p className="hint attribution">Song info and artwork from Spotify</p>}
     </div>
   );
 }

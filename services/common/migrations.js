@@ -57,4 +57,10 @@ export const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS presence_claim_idx ON presence (claim_id, updated_at)`,
   // An admin can lock a zone's song: no requests, no takeovers, owner can't change it.
   `ALTER TABLE claims ADD COLUMN IF NOT EXISTS song_locked BOOLEAN NOT NULL DEFAULT FALSE`,
+  // A zone can also have a playlist (e.g. a cafe's house playlist) next to its voted song.
+  `ALTER TABLE claims ADD COLUMN IF NOT EXISTS playlist_id TEXT`,
+  `ALTER TABLE claims ADD COLUMN IF NOT EXISTS playlist_name TEXT`,
+  `ALTER TABLE claims ADD COLUMN IF NOT EXISTS playlist_image TEXT`,
+  // Whether the person's Spotify player is actually playing (from the player's events).
+  `ALTER TABLE presence ADD COLUMN IF NOT EXISTS playing BOOLEAN NOT NULL DEFAULT FALSE`,
 ];
