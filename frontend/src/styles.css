@@ -251,3 +251,10 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 .corner-handle:hover { box-shadow: 0 0 0 5px rgba(198, 244, 50, 0.45); }
 .leaflet-dragging .corner-handle { cursor: grabbing !important; }
 .draw-warning { margin: 0; color: var(--danger); font-size: 0.85rem; }
+
+/* Admin: permanent zones and locked songs */
+.badge.permanent { background: rgba(198, 244, 50, 0.14); color: var(--accent); border-color: rgba(198, 244, 50, 0.4); }
+.badge.song-lock { background: rgba(177, 140, 255, 0.16); color: var(--purple); border-color: rgba(177, 140, 255, 0.45); text-transform: none; letter-spacing: 0; font-size: 0.72rem; margin-left: 6px; vertical-align: middle; }
+.draw-bar label.check { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+.draw-bar label.check input { width: auto; }
+.hint a { color: var(--accent); }

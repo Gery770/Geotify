@@ -54,6 +54,10 @@ each runs as a 3-replica Deployment. Every API response carries an
 - Owners can set the song directly, accept or reject requests, edit the tagline, and print a QR code.
 - Admins can moderate from anywhere: remove songs, clear requests, ban users, delete zones.
 
+**Admin powers:** admins can make a zone **permanent** (a checkbox when drawing, or *∞ Make permanent* on any zone) and **lock in** a zone's song (*🔐 Lock in song*): that closes requests, stops takeovers, and stops the owner changing it until an admin unlocks it.
+
+**Spotify playback:** Spotify's embedded player plays full songs when the browser is logged in to Spotify, and 30-second previews otherwise. The app can't see your Spotify login (the player runs on Spotify's site), so under each player there's a *Log in to Spotify* link.
+
 **Drawing a zone:** click to add corners, drag a corner to move it, right-click (or long-press on a phone) to remove it. The outline must be one solid shape: edges that cross are rejected.
 
 **Teleport** (admins only, top right): click it, then click the map, and that spot is your location until you press **Reset location**. Use it for demos.

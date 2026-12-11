@@ -44,6 +44,7 @@ export async function api(path, { method = 'GET', body, params } = {}) {
 export const locParams = (loc) => (loc ? { lat: loc.lat, lng: loc.lng, acc: Math.round(loc.accuracy || 0) } : {});
 
 export function timeLeft(iso) {
+  if (new Date(iso).getUTCFullYear() >= 9999) return '∞ Permanent';
   const ms = new Date(iso) - Date.now();
   if (ms <= 0) return 'expired';
   const h = Math.floor(ms / 3_600_000);

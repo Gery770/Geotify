@@ -121,6 +121,7 @@ export default function App() {
   const [naming, setNaming] = useState(false);
   const [zoneName, setZoneName] = useState('');
   const [zoneTagline, setZoneTagline] = useState('');
+  const [zonePermanent, setZonePermanent] = useState(false); // admins only
   const [busy, setBusy] = useState(false);
 
   const toast = useCallback((text, kind = 'ok') => {
@@ -288,6 +289,7 @@ export default function App() {
     setNaming(false);
     setZoneName('');
     setZoneTagline('');
+    setZonePermanent(false);
     setFlyTarget({ ...location, zoom: 18, key: Date.now() });
   }
 
@@ -303,7 +305,7 @@ export default function App() {
     try {
       const { claim } = await api('/claims', {
         method: 'POST',
-        body: { name: zoneName, tagline: zoneTagline, points: drawPoints.map((p) => [p.lat, p.lng]), ...locParams(location) },
+        body: { name: zoneName, tagline: zoneTagline, permanent: isAdmin && zonePermanent, points: drawPoints.map((p) => [p.lat, p.lng]), ...locParams(location) },
       });
       toast(`"${claim.name}" is yours for 48 hours. Pick a song!`);
       cancelDrawing();
@@ -459,6 +461,12 @@ export default function App() {
             <form onSubmit={submitZone}>
               <input autoFocus required maxLength={60} placeholder="Zone name, e.g. Bean There Café" value={zoneName} onChange={(e) => setZoneName(e.target.value)} />
               <input maxLength={140} placeholder="Tagline (optional), e.g. SONG OF THE DAY ☕" value={zoneTagline} onChange={(e) => setZoneTagline(e.target.value)} />
+              {isAdmin && (
+                <label className="check">
+                  <input type="checkbox" checked={zonePermanent} onChange={(e) => setZonePermanent(e.target.checked)} />
+                  ∞ Permanent zone (admin): never expires
+                </label>
+              )}
               <div className="row">
                 <button type="button" className="btn ghost" onClick={() => setNaming(false)}>Back</button>
                 <button className="btn accent" disabled={busy || !zoneName.trim()}>

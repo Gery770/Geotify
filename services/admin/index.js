@@ -72,7 +72,7 @@ app.post('/claims/:id/clear-song', requireAdmin, ah(async (req, res) => {
   const id = intParam(req.params.id);
   const { rowCount } = await query(
     `UPDATE claims SET current_track_id = NULL, current_track_name = NULL, current_track_artist = NULL,
-            current_track_image = NULL, current_set_by = NULL, current_set_at = NULL
+            current_track_image = NULL, current_set_by = NULL, current_set_at = NULL, song_locked = FALSE
       WHERE id = $1`,
     [id],
   );

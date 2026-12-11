@@ -3,7 +3,7 @@
 // listening in each zone. Mounted by the gateway at /api/music.
 import {
   createApp, finish, start, ah, query, tx, config, HttpError,
-  requireAuth, optionalAuth, requirePresence, readLocation, isInsideClaim, intParam, nearSql,
+  requireAuth, optionalAuth, requirePresence, readLocation, isInsideClaim, intParam, nearSql, requireAdmin,
 } from '../common/index.js';
 
 const SERVICE = 'music';
@@ -178,6 +178,8 @@ async function setSong(db, claimId, track, userId, how) {
   );
 }
 
+const LOCKED = 'An admin locked the song in this zone';
+
 function canManage(user, claim) {
   return user && (user.id === claim.owner_id || user.role === 'admin');
 }
@@ -209,6 +211,7 @@ app.get('/claims/:id/now', optionalAuth, ah(async (req, res) => {
     score,
     myVote,
     canPlay: inside,
+    locked: claim.song_locked,
     takeoverTarget: takeoverTarget(score),
   });
 }));
@@ -220,6 +223,7 @@ app.put('/claims/:id/song', requireAuth, ah(async (req, res) => {
   await tx(async (client) => {
     const claim = await loadClaim(client, id, true);
     if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can set the song directly. Try a request instead.');
+    if (claim.song_locked && req.user.role !== 'admin') throw new HttpError(423, LOCKED);
     await setSong(client, id, track, req.user.id, 'owner');
     // If this song was also requested, that request is now fulfilled.
     await client.query(
@@ -278,6 +282,7 @@ app.post('/claims/:id/requests', requireAuth, ah(async (req, res) => {
   const track = await resolveTrack(parseTrackId(req.body?.trackId));
   const created = await tx(async (client) => {
     const claim = await loadClaim(client, id, true);
+    if (claim.song_locked) throw new HttpError(423, LOCKED);
     if (claim.current_track_id === track.id) throw new HttpError(409, "That's already playing here");
     const { rows: dup } = await client.query(
       `SELECT id FROM song_requests WHERE claim_id = $1 AND status = 'open' AND track_id = $2`,
@@ -330,6 +335,7 @@ app.post('/requests/:rid/vote', requireAuth, ah(async (req, res) => {
     const claim = await loadClaim(client, pre.claim_id, true); // serialises takeovers per zone
     const request = await loadRequest(client, rid, true);
     if (request.status !== 'open') throw new HttpError(409, 'This request is closed');
+    if (claim.song_locked) throw new HttpError(423, LOCKED);
     if (value === 0) {
       await client.query('DELETE FROM request_votes WHERE request_id = $1 AND user_id = $2', [rid, req.user.id]);
     } else {
@@ -358,6 +364,7 @@ app.post('/requests/:rid/accept', requireAuth, ah(async (req, res) => {
     const pre = await loadRequest(client, rid);
     const claim = await loadClaim(client, pre.claim_id, true);
     if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can accept requests');
+    if (claim.song_locked) throw new HttpError(423, LOCKED);
     const request = await loadRequest(client, rid, true);
     if (request.status !== 'open') throw new HttpError(409, 'This request is closed');
     await fulfil(client, request, 'accepted');
@@ -373,6 +380,22 @@ app.post('/requests/:rid/reject', requireAuth, ah(async (req, res) => {
   if (!canManage(req.user, claim)) throw new HttpError(403, 'Only the zone owner can reject requests');
   await query(`UPDATE song_requests SET status = 'rejected', resolved_at = now() WHERE id = $1 AND status = 'open'`, [rid]);
   res.json({ ok: true });
+}));
+
+// Admins: lock the current song in place (or unlock it). Locking closes open requests.
+app.post('/claims/:id/lock', requireAdmin, ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const locked = req.body?.locked !== false;
+  await tx(async (client) => {
+    const claim = await loadClaim(client, id, true);
+    if (locked && !claim.current_track_id) throw new HttpError(400, 'Set a song first, then lock it');
+    await client.query('UPDATE claims SET song_locked = $2 WHERE id = $1', [id, locked]);
+    if (locked) {
+      await client.query(
+        `UPDATE song_requests SET status = 'removed', resolved_at = now() WHERE claim_id = $1 AND status = 'open'`, [id]);
+    }
+  });
+  res.json({ locked });
 }));
 
 // The requester withdraws their own request.

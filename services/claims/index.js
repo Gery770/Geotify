@@ -3,6 +3,7 @@
 import {
   createApp, finish, start, ah, query, tx, config, HttpError,
   requireAuth, optionalAuth, readLocation, intParam, nearSql, isInsideClaim,
+  requireAdmin, PERMANENT_EXPIRY, PERMANENT_SQL,
 } from '../common/index.js';
 
 const SERVICE = 'claims';
@@ -15,6 +16,7 @@ const CLAIM_SELECT = `
   ST_Y(ST_Centroid(c.area)) AS center_lat, ST_X(ST_Centroid(c.area)) AS center_lng,
   round(ST_Area(c.area::geography))::int AS area_m2,
   c.created_at, c.last_claimed_at, c.expires_at, (c.expires_at <= now()) AS expired,
+  ${PERMANENT_SQL} AS permanent, c.song_locked,
   c.current_track_id, c.current_track_name, c.current_track_artist, c.current_track_image,
   c.current_set_at, setter.username AS current_set_by,
   COALESCE((SELECT sum(v.value) FROM song_votes v
@@ -173,7 +175,8 @@ app.get('/:id', optionalAuth, ah(async (req, res) => {
 
 // Draw and claim a new zone. You must be standing inside it.
 app.post('/', requireAuth, ah(async (req, res) => {
-  const { name, tagline = '', points } = req.body || {};
+  const { name, tagline = '', points, permanent = false } = req.body || {};
+  if (permanent && req.user.role !== 'admin') throw new HttpError(403, 'Only admins can make permanent zones');
   if (typeof name !== 'string' || !name.trim() || name.length > 60) {
     throw new HttpError(400, 'Give your zone a name (up to 60 characters)');
   }
@@ -213,9 +216,10 @@ app.post('/', requireAuth, ah(async (req, res) => {
 
     const { rows: [created] } = await client.query(
       `INSERT INTO claims (owner_id, name, tagline, area, expires_at)
-       VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), now() + make_interval(hours => $5))
+       VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326),
+               CASE WHEN $6 THEN $7::timestamptz ELSE now() + make_interval(hours => $5) END)
        RETURNING id`,
-      [req.user.id, name.trim(), tagline.trim(), geojson, config.claimTtlHours],
+      [req.user.id, name.trim(), tagline.trim(), geojson, config.claimTtlHours, Boolean(permanent), PERMANENT_EXPIRY],
     );
     await spendClaim(client, req.user, created.id, 'create');
     return created.id;
@@ -231,6 +235,7 @@ app.post('/:id/reclaim', requireAuth, ah(async (req, res) => {
     const { rows: [claim] } = await client.query('SELECT * FROM claims WHERE id = $1 FOR UPDATE', [id]);
     if (!claim) throw new HttpError(404, 'Zone not found');
     if (claim.owner_id !== req.user.id) throw new HttpError(403, 'Only the owner can reclaim this zone');
+    if (new Date(claim.expires_at).getUTCFullYear() >= 9999) throw new HttpError(409, 'This zone is permanent');
     if (new Date(claim.expires_at) <= new Date()) {
       // It lapsed. Someone else may have claimed the spot in the meantime.
       const { rows } = await client.query(
@@ -268,6 +273,20 @@ app.patch('/:id', requireAuth, ah(async (req, res) => {
     'UPDATE claims SET name = COALESCE($2, name), tagline = COALESCE($3, tagline) WHERE id = $1',
     [id, name?.trim() ?? null, tagline?.trim() ?? null],
   );
+  res.json({ claim: await getClaim(id) });
+}));
+
+// Admins: make a zone permanent (never expires) or put it back on the normal timer.
+app.post('/:id/permanent', requireAdmin, ah(async (req, res) => {
+  const id = intParam(req.params.id);
+  const permanent = req.body?.permanent !== false;
+  const { rowCount } = await query(
+    `UPDATE claims SET last_claimed_at = now(),
+            expires_at = CASE WHEN $2 THEN $3::timestamptz ELSE now() + make_interval(hours => $4) END
+      WHERE id = $1 AND expires_at > now()`,
+    [id, permanent, PERMANENT_EXPIRY, config.claimTtlHours],
+  );
+  if (!rowCount) throw new HttpError(404, 'Zone not found or expired (reclaim it first)');
   res.json({ claim: await getClaim(id) });
 }));
 

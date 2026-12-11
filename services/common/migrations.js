@@ -55,4 +55,6 @@ export const MIGRATIONS = [
      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS presence_claim_idx ON presence (claim_id, updated_at)`,
+  // An admin can lock a zone's song: no requests, no takeovers, owner can't change it.
+  `ALTER TABLE claims ADD COLUMN IF NOT EXISTS song_locked BOOLEAN NOT NULL DEFAULT FALSE`,
 ];

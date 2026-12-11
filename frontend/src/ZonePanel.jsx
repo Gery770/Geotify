@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { api, locParams, timeLeft, timeAgo } from './api.js';
 import TrackSearch from './TrackSearch.jsx';
 import Avatar from './Avatar.jsx';
+import SpotifyHint from './SpotifyHint.jsx';
 
 function Vote({ value, score, onVote, disabled, title }) {
   return (
@@ -116,7 +117,9 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
         {claim.tagline && <p className="tagline">{claim.tagline}</p>}
         <div className="meta">
           <span>by <button className="link name" onClick={() => onOpenProfile(claim.owner_id)}>{claim.owner}</button>{isOwner && ' (you)'}</span>
-          <span className={expired ? 'error' : ''}>{timeLeft(claim.expires_at)}</span>
+          {claim.permanent
+            ? <span className="badge permanent" title="Set by an admin. This zone never expires.">∞ Permanent</span>
+            : <span className={expired ? 'error' : ''}>{timeLeft(claim.expires_at)}</span>}
           <span className={`badge ${inside ? 'here' : ''}`}>{inside ? "You're here" : 'Not here'}</span>
         </div>
       </div>
@@ -140,7 +143,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
       </section>
 
       <section className="now">
-        <h3>Now playing</h3>
+        <h3>Now playing {now?.locked && <span className="badge song-lock" title="An admin locked this song in. No requests or takeovers.">🔐 Locked in</span>}</h3>
         {track ? (
           <>
             <div className="track-row big">
@@ -170,7 +173,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
             ) : (
               <p className="locked">🔒 Walk into this zone to listen.</p>
             )}
-            <p className="hint">Full songs play if you're logged in to Spotify in this browser. Otherwise you'll hear a preview.</p>
+            {now.canPlay && <SpotifyHint />}
           </>
         ) : (
           <p className="muted">No song yet. {canManage ? 'Pick one below.' : 'Request one!'}</p>
@@ -180,10 +183,12 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
       {canManage && (
         <section className="tools">
           <div className="tabs">
-            <button className={tab === 'song' ? 'on' : ''} onClick={() => setTab(tab === 'song' ? null : 'song')}>Set song</button>
+            {(!now?.locked || isAdmin) && (
+              <button className={tab === 'song' ? 'on' : ''} onClick={() => setTab(tab === 'song' ? null : 'song')}>Set song</button>
+            )}
             {isOwner && <button className={tab === 'edit' ? 'on' : ''} onClick={() => { setTagline(claim.tagline); setTab(tab === 'edit' ? null : 'edit'); }}>Tagline</button>}
             {isOwner && <button className={tab === 'qr' ? 'on' : ''} onClick={() => setTab(tab === 'qr' ? null : 'qr')}>QR code</button>}
-            {isOwner && (
+            {isOwner && !claim.permanent && (
               <button
                 disabled={busy || (quota && !quota.unlimited && quota.remaining <= 0)}
                 title={quota && !quota.unlimited ? `${quota.remaining} of ${quota.limit} claims left today` : ''}
@@ -219,13 +224,14 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
       <section className="requests">
         <div className="section-head">
           <h3>Requests <span className="muted">({requests.length})</span></h3>
-          {user && !isOwner && (
+          {user && !isOwner && !now?.locked && (
             <button className="btn small" disabled={!canAct} title={canAct ? '' : 'Be inside the zone to request'} onClick={() => setTab(tab === 'request' ? null : 'request')}>
               {tab === 'request' ? 'Cancel' : '+ Request'}
             </button>
           )}
         </div>
-        {now && track && (
+        {now?.locked && <p className="hint">This song is locked in by an admin, so requests are closed.</p>}
+        {now && track && !now.locked && (
           <p className="hint">A request takes over automatically at <strong>{now.takeoverTarget}</strong> net votes.</p>
         )}
         {tab === 'request' && (
@@ -278,6 +284,24 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
       <section className="footer-actions">
         {isAdmin && (
           <>
+            <button
+              className="btn small"
+              disabled={busy || expired}
+              title={claim.permanent ? 'Put this zone back on the normal 48-hour timer' : 'This zone will never expire'}
+              onClick={() => run(() => api(`/claims/${claimId}/permanent`, { method: 'POST', body: { permanent: !claim.permanent } }),
+                claim.permanent ? 'Zone is back on the normal timer' : 'Zone is now permanent')}
+            >
+              {claim.permanent ? 'Remove permanent' : '∞ Make permanent'}
+            </button>
+            <button
+              className="btn small"
+              disabled={busy || !track}
+              title={now?.locked ? 'Allow requests and takeovers again' : 'Keep this song playing: closes requests and stops takeovers'}
+              onClick={() => run(() => api(`/music/claims/${claimId}/lock`, { method: 'POST', body: { locked: !now?.locked } }),
+                now?.locked ? 'Song unlocked' : 'Song locked in')}
+            >
+              {now?.locked ? 'Unlock song' : '🔐 Lock in song'}
+            </button>
             <button className="btn small danger" disabled={busy || !track} onClick={() => run(() => api(`/admin/claims/${claimId}/clear-song`, { method: 'POST' }), 'Song removed')}>Remove song</button>
             <button className="btn small danger" disabled={busy || !requests.length} onClick={() => run(() => api(`/admin/claims/${claimId}/clear-requests`, { method: 'POST' }), 'Requests cleared')}>Clear requests</button>
           </>

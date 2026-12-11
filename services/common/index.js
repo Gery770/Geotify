@@ -16,6 +16,11 @@ export const config = {
   presenceMaxSlackM: Number(process.env.PRESENCE_MAX_SLACK_M ?? 250),
 };
 
+// Permanent zones (admins only) simply expire at the end of time, so every
+// "expires_at > now()" check keeps working unchanged.
+export const PERMANENT_EXPIRY = '9999-12-31T00:00:00Z';
+export const PERMANENT_SQL = `(c.expires_at >= '9999-01-01')`;
+
 export const pool = new pg.Pool({
   connectionString:
     process.env.DATABASE_URL ||
