@@ -5,7 +5,7 @@ Geotify's 5 services × 3 replicas plus PostgreSQL. Caddy on the instance
 forwards the public ports into Minikube and adds HTTPS.
 
 ```
-Internet ──► EC2 (Amazon Linux 2023, t3.medium, 30 GB gp3, Elastic IP)
+Internet ──► EC2 (Amazon Linux 2023, t3.small, 30 GB gp3, Elastic IP)
                ├─ :30080 (HTTP)  ┐
                ├─ :443   (HTTPS) ┴─► Caddy ──► Minikube NodePort 30080 ──► gateway ×3
                │                                     ├─► auth ×3, claims ×3, music ×3, admin ×3
@@ -32,7 +32,7 @@ EC2 → **Launch instance**:
 | --- | --- | --- |
 | Name | `geotify` | |
 | AMI | Amazon Linux 2023 (default), 64-bit (x86) | as the assignment asks |
-| Instance type | **t3.medium** (2 vCPU, 4 GB) | the default (t3.micro/t2.micro, 1 GB) can't run Minikube, which needs 2 CPUs and 2 GB, plus 16 pods |
+| Instance type | **t3.small** (2 vCPU, 2 GB) or t3.medium (4 GB) | the default (t3.micro, 1 GB) can't run Minikube, which needs 2 CPUs and 1.8 GB. On a t3.small the setup script adds a 4 GB swap file |
 | Key pair | **Create new key pair** → `geotify-key`, RSA, `.pem` | for SSH/SFTP |
 | Network | keep **Allow SSH traffic from Anywhere**; tick **Allow HTTPS traffic** and **Allow HTTP traffic** from the internet | HTTP (80) is needed to get the HTTPS certificate |
 | Storage | **30 GiB gp3** | images + Minikube ≈ 6-8 GB; 30 GB gp3 is in the free tier |

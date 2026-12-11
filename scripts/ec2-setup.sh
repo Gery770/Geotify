@@ -31,8 +31,20 @@ if [ ! -f .env ]; then
   chmod 600 .env
 fi
 
-# Give Minikube most of the machine (t3.medium: 2 vCPUs, 4 GB).
-MEM_MB=$(awk '/MemTotal/ {printf "%d", $2 / 1024 * 0.75}' /proc/meminfo)
+# Small instances (t3.small: 2 GB) get a 4 GB swap file as overflow memory.
+TOTAL_MB=$(awk '/MemTotal/ {printf "%d", $2 / 1024}' /proc/meminfo)
+if [ "$TOTAL_MB" -lt 3500 ] && ! swapon --show | grep -q /swapfile; then
+  echo "==> ${TOTAL_MB} MB of memory: adding a 4 GB swap file"
+  sudo fallocate -l 4G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null
+  sudo swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
+# Give Minikube most of the machine, but at least its 1800 MB minimum.
+MEM_MB=$(( TOTAL_MB * 3 / 4 ))
+[ "$MEM_MB" -lt 1800 ] && MEM_MB=1800
 echo "==> Starting Minikube (2 CPUs, ${MEM_MB} MB)"
 sg docker -c "minikube start --driver=docker --cpus=2 --memory=${MEM_MB}"
 
