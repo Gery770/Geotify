@@ -36,11 +36,13 @@ function distanceToRing(lat, lng, ring) {
   return best;
 }
 
+/** The admin's teleported position ({lat, lng}), or null to use real GPS. */
 function loadTeleport() {
   try {
-    return JSON.parse(localStorage.getItem(TELEPORT_KEY)) || { enabled: false };
+    const t = JSON.parse(localStorage.getItem(TELEPORT_KEY));
+    return t && Number.isFinite(t.lat) && Number.isFinite(t.lng) && t.enabled !== false ? { lat: t.lat, lng: t.lng } : null;
   } catch {
-    return { enabled: false };
+    return null;
   }
 }
 
@@ -54,13 +56,17 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [flyTarget, setFlyTarget] = useState(null);
 
-  // Location: real GPS, or "teleport" (click the map) for demos and testing.
-  const [teleport, setTeleport] = useState(loadTeleport);
+  // Location: real GPS, unless an admin has teleported (clicked a spot on the
+  // map to stand there, for demos). "Reset location" goes back to GPS.
+  const isAdmin = user?.role === 'admin';
+  const [teleportPt, setTeleportPt] = useState(loadTeleport);
+  const [picking, setPicking] = useState(false); // waiting for the admin to click a spot
   const [gps, setGps] = useState(null);
   const [gpsError, setGpsError] = useState('');
-  const location = teleport.enabled
-    ? (teleport.lat != null ? { lat: teleport.lat, lng: teleport.lng, accuracy: 0, source: 'teleport' } : null)
-    : gps;
+  const teleported = isAdmin && Boolean(teleportPt);
+  const location = teleported ? { ...teleportPt, accuracy: 0, source: 'teleport' } : gps;
+  const teleportedRef = useRef(teleported);
+  teleportedRef.current = teleported;
 
   // Drawing a new zone.
   const [drawing, setDrawing] = useState(false);
@@ -118,14 +124,14 @@ export default function App() {
 
   // --- GPS ------------------------------------------------------------------
   const firstFix = useRef(true);
+  // GPS keeps running while teleported, so "Reset location" is instant.
   useEffect(() => {
-    if (teleport.enabled) return undefined;
     if (!window.isSecureContext) {
-      setGpsError('Your browser only shares location on HTTPS pages. Use Teleport mode instead.');
+      setGpsError('Your browser only shares location on HTTPS pages.');
       return undefined;
     }
     if (!navigator.geolocation) {
-      setGpsError("This browser can't share its location. Use Teleport mode instead.");
+      setGpsError("This browser can't share its location.");
       return undefined;
     }
     const id = navigator.geolocation.watchPosition(
@@ -133,23 +139,39 @@ export default function App() {
         setGpsError('');
         const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, source: 'gps' };
         setGps(loc);
-        if (firstFix.current && !new URLSearchParams(window.location.search).get('zone')) {
+        if (firstFix.current && !teleportedRef.current && !new URLSearchParams(window.location.search).get('zone')) {
           firstFix.current = false;
           setFlyTarget({ ...loc, zoom: 17, key: Date.now() });
         }
       },
       (err) => setGpsError(err.code === 1
-        ? 'Location permission was denied. Allow it in your browser, or use Teleport mode.'
-        : "Couldn't get your location. Use Teleport mode instead."),
+        ? 'Location permission was denied. Allow location access for this site in your browser.'
+        : "Couldn't get your location."),
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 },
     );
     return () => navigator.geolocation.clearWatch(id);
-  }, [teleport.enabled]);
+  }, []);
 
-  function setTeleportState(next) {
-    setTeleport(next);
-    localStorage.setItem(TELEPORT_KEY, JSON.stringify(next));
+  function teleportTo(pt) {
+    setTeleportPt(pt);
+    if (pt) localStorage.setItem(TELEPORT_KEY, JSON.stringify(pt));
+    else localStorage.removeItem(TELEPORT_KEY);
   }
+
+  function resetLocation() {
+    teleportTo(null);
+    setPicking(false);
+    if (gps) setFlyTarget({ ...gps, zoom: 17, key: Date.now() });
+    toast(gps ? 'Back to your real location' : 'Back to your real location (waiting for GPS)');
+  }
+
+  // Esc cancels picking a teleport spot.
+  useEffect(() => {
+    if (!picking) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setPicking(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking]);
 
   // How far off your location might be, as the server will allow it.
   const [maxSlack, setMaxSlack] = useState(250);
@@ -186,17 +208,20 @@ export default function App() {
 
   // --- Map clicks -----------------------------------------------------------
   function onMapClick(pt) {
-    if (drawing && !naming) {
+    if (picking) {
+      teleportTo(pt);
+      setPicking(false);
+      toast('Teleported. This is your location until you reset it.');
+    } else if (drawing && !naming) {
       setDrawPoints((p) => [...p, pt]);
-    } else if (teleport.enabled && !drawing) {
-      setTeleportState({ enabled: true, ...pt });
     }
   }
 
   function startDrawing() {
     if (!user) return setShowAuth(true);
-    if (!location) return toast('We need your location first. Allow location access, or turn on Teleport.', 'error');
-    if (quota && quota.remaining <= 0) return toast(`You've used all ${quota.limit} claims for today`, 'error');
+    if (!location) return toast('We need your location first. Allow location access in your browser.', 'error');
+    setPicking(false);
+    if (quota && !quota.unlimited && quota.remaining <= 0) return toast(`You've used all ${quota.limit} claims for today`, 'error');
     setSelectedId(null);
     setShowAdmin(false);
     setDrawing(true);
@@ -236,6 +261,8 @@ export default function App() {
     session.token = null;
     setUser(null);
     setShowAdmin(false);
+    setPicking(false);
+    teleportTo(null);
   }
 
   const hereZone = claims.find((c) => hereIds.has(c.id));
@@ -249,7 +276,7 @@ export default function App() {
         user={user}
         location={location}
         hereIds={hereIds}
-        drawing={drawing}
+        drawing={drawing || picking}
         drawPoints={drawPoints}
         onMapClick={onMapClick}
         flyTarget={flyTarget}
@@ -258,23 +285,29 @@ export default function App() {
       <header className="topbar">
         <div className="brand"><img className="logo" src="/logo.svg" alt="" /> Geotify</div>
         <div className="top-actions">
-          <button
-            className={`chip ${teleport.enabled ? 'teleport-on' : ''}`}
-            title="Teleport mode: click the map to set where you are (for demos)"
-            onClick={() => {
-              const next = { ...teleport, enabled: !teleport.enabled };
-              if (next.enabled && next.lat == null && gps) Object.assign(next, { lat: gps.lat, lng: gps.lng });
-              setTeleportState(next);
-              toast(next.enabled ? 'Teleport on: click the map to move yourself' : 'Teleport off: using your real location');
-            }}
-          >
-            {teleport.enabled ? '✦ Teleport ON' : '✦ Teleport'}
-          </button>
+          {isAdmin && (
+            <button
+              className={`chip ${picking ? 'teleport-on' : ''}`}
+              title="Admin: click this, then click anywhere on the map to stand there"
+              onClick={() => {
+                if (picking) return setPicking(false);
+                cancelDrawing();
+                setPicking(true);
+              }}
+            >
+              {picking ? '✦ Pick a spot… (Esc)' : '✦ Teleport'}
+            </button>
+          )}
+          {teleported && (
+            <button className="chip" title="Go back to using your device's real location" onClick={resetLocation}>
+              ⟲ Reset location
+            </button>
+          )}
           {location && (
             <button className="chip" title="Center on me" onClick={() => setFlyTarget({ ...location, zoom: 17, key: Date.now() })}>◎</button>
           )}
           {user && quota && (
-            <span className="chip quota" title="Claims reset at midnight UTC">{quota.remaining}/{quota.limit} claims</span>
+            <span className="chip quota" title={quota.unlimited ? 'Admins have no daily limit' : 'Claims reset at midnight UTC'}>{quota.unlimited ? '∞ claims' : `${quota.remaining}/${quota.limit} claims`}</span>
           )}
           {user?.role === 'admin' && (
             <button className={`chip ${showAdmin ? 'on' : ''}`} onClick={() => { setShowAdmin(!showAdmin); setSelectedId(null); }}>Admin</button>
@@ -287,8 +320,11 @@ export default function App() {
         </div>
       </header>
 
-      {gpsError && !teleport.enabled && <div className="banner">{gpsError}</div>}
-      {teleport.enabled && !location && <div className="banner">Teleport is on. Click the map to place yourself.</div>}
+      {picking ? (
+        <div className="banner pick">Click anywhere on the map to teleport there. Press Esc to cancel.</div>
+      ) : (
+        gpsError && !teleported && <div className="banner">{gpsError}</div>
+      )}
 
       {!drawing && !selectedId && !showAdmin && (
         <div className="here-card">
@@ -330,7 +366,7 @@ export default function App() {
               <div className="row">
                 <button type="button" className="btn ghost" onClick={() => setNaming(false)}>Back</button>
                 <button className="btn accent" disabled={busy || !zoneName.trim()}>
-                  Claim it{quota ? ` (uses 1 of ${quota.remaining})` : ''}
+                  Claim it{quota && !quota.unlimited ? ` (uses 1 of ${quota.remaining})` : ''}
                 </button>
               </div>
             </form>

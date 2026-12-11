@@ -31,7 +31,8 @@ function startOfUtcDaySql() {
   return `date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
 }
 
-async function quotaFor(userId, db = { query }) {
+async function quotaFor(user, db = { query }) {
+  const userId = user.id;
   const { rows } = await db.query(
     `SELECT count(*)::int AS used,
             (${startOfUtcDaySql()} + interval '1 day') AS resets_at
@@ -40,6 +41,8 @@ async function quotaFor(userId, db = { query }) {
     [userId],
   );
   const used = rows[0].used;
+  // Admins have no daily limit.
+  if (user.role === 'admin') return { used, limit: null, remaining: null, unlimited: true, resetsAt: rows[0].resets_at };
   return {
     used,
     limit: config.claimsPerDay,
@@ -52,7 +55,7 @@ async function quotaFor(userId, db = { query }) {
 async function spendClaim(client, user, claimId, action) {
   await client.query('SELECT pg_advisory_xact_lock(1, $1)', [user.id]);
   if (user.role !== 'admin') {
-    const q = await quotaFor(user.id, client);
+    const q = await quotaFor(user, client);
     if (q.remaining <= 0) {
       throw new HttpError(429, `You've used all ${q.limit} claims for today. They reset at midnight UTC.`);
     }
@@ -129,7 +132,7 @@ app.get('/at', ah(async (req, res) => {
 }));
 
 app.get('/quota', requireAuth, ah(async (req, res) => {
-  res.json(await quotaFor(req.user.id));
+  res.json(await quotaFor(req.user));
 }));
 
 // Zones the logged-in user owns, including expired ones they can reclaim.
@@ -157,7 +160,7 @@ app.post('/', requireAuth, ah(async (req, res) => {
   if (typeof tagline !== 'string' || tagline.length > 140) throw new HttpError(400, 'Tagline is too long');
   const geojson = toPolygon(points);
   const loc = readLocation(req);
-  if (!loc && req.user.role !== 'admin') throw new HttpError(400, 'Your location is required to claim a zone');
+  if (!loc) throw new HttpError(400, 'Your location is required to claim a zone');
 
   const id = await tx(async (client) => {
     // One claim creation at a time so two people can't grab the same spot at once.
@@ -165,16 +168,16 @@ app.post('/', requireAuth, ah(async (req, res) => {
 
     const { rows: [shape] } = await client.query(
       `SELECT ST_IsValid(g) AS valid, ST_Area(g::geography) AS m2,
-              ($2::float8 IS NULL OR ${nearSql('g', '$2', '$3::float8', '$4::float8')}) AS contains_user
+              ${nearSql('g', '$2::float8', '$3::float8', '$4::float8')} AS contains_user
          FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS g) s`,
-      [geojson, loc?.lng ?? null, loc?.lat ?? null, loc?.slack ?? 0],
+      [geojson, loc.lng, loc.lat, loc.slack],
     );
     if (!shape.valid) throw new HttpError(400, "The zone's edges cross each other. Try drawing it again.");
     if (shape.m2 > config.maxClaimAreaM2) {
       throw new HttpError(400, `That zone is too big (max ${(config.maxClaimAreaM2 / 1e6).toFixed(2)} km²)`);
     }
     if (shape.m2 < 25) throw new HttpError(400, 'That zone is too small');
-    if (!shape.contains_user && req.user.role !== 'admin') {
+    if (!shape.contains_user) {
       throw new HttpError(403, 'You need to be standing in (or, allowing for your location accuracy, right next to) the zone you claim');
     }
 
@@ -198,7 +201,7 @@ app.post('/', requireAuth, ah(async (req, res) => {
     return created.id;
   });
 
-  res.status(201).json({ claim: await getClaim(id), quota: await quotaFor(req.user.id) });
+  res.status(201).json({ claim: await getClaim(id), quota: await quotaFor(req.user) });
 }));
 
 // Keep a zone alive for another CLAIM_TTL_HOURS. Uses one daily claim.
@@ -225,7 +228,7 @@ app.post('/:id/reclaim', requireAuth, ah(async (req, res) => {
       [id, config.claimTtlHours],
     );
   });
-  res.json({ claim: await getClaim(id), quota: await quotaFor(req.user.id) });
+  res.json({ claim: await getClaim(id), quota: await quotaFor(req.user) });
 }));
 
 // Rename / change tagline ("SONG OF THE DAY!"). Owner or admin.

@@ -43,7 +43,7 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
   const isOwner = user && claim && claim.owner_id === user.id;
   const isAdmin = user?.role === 'admin';
   const canManage = isOwner || isAdmin;
-  const canAct = Boolean(user) && (inside || isAdmin);
+  const canAct = Boolean(user) && inside; // admins too: teleport into the zone to act in it
 
   const load = useCallback(async () => {
     try {
@@ -163,11 +163,11 @@ export default function ZonePanel({ claimId, user, location, quota, onClose, onC
             {isOwner && <button className={tab === 'qr' ? 'on' : ''} onClick={() => setTab(tab === 'qr' ? null : 'qr')}>QR code</button>}
             {isOwner && (
               <button
-                disabled={busy || (quota && quota.remaining <= 0)}
-                title={quota ? `${quota.remaining} of ${quota.limit} claims left today` : ''}
+                disabled={busy || (quota && !quota.unlimited && quota.remaining <= 0)}
+                title={quota && !quota.unlimited ? `${quota.remaining} of ${quota.limit} claims left today` : ''}
                 onClick={() => run(() => api(`/claims/${claimId}/reclaim`, { method: 'POST' }), 'Zone reclaimed for another 48 hours')}
               >
-                Reclaim{quota ? ` (${quota.remaining} left)` : ''}
+                Reclaim{quota && !quota.unlimited ? ` (${quota.remaining} left)` : ''}
               </button>
             )}
           </div>

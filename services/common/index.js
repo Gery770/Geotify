@@ -191,11 +191,11 @@ export async function isInsideClaim(claimId, loc) {
 }
 
 /**
- * Throw 403 unless the user is standing in the claim. Admins are exempt so
- * they can moderate from anywhere.
+ * Throw 403 unless the user is standing in the claim. This applies to admins
+ * too: they moderate from anywhere (admin-service routes don't call this),
+ * but listening, voting and requesting follow the same rules as everyone.
  */
 export async function requirePresence(req, claimId) {
-  if (req.user?.role === 'admin') return;
   const loc = readLocation(req);
   if (!loc) throw new HttpError(400, 'Your location is required for this action');
   if (!(await isInsideClaim(claimId, loc))) {

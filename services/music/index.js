@@ -159,7 +159,7 @@ app.get('/claims/:id/now', optionalAuth, ah(async (req, res) => {
     myVote = rows[0]?.value || 0;
   }
   const loc = readLocation(req);
-  const inside = req.user?.role === 'admin' || (loc ? await isInsideClaim(claim.id, loc) : false);
+  const inside = loc ? await isInsideClaim(claim.id, loc) : false;
   res.json({
     track: claim.current_track_id
       ? { id: claim.current_track_id, name: claim.current_track_name, artist: claim.current_track_artist, image: claim.current_track_image }
