@@ -38,7 +38,6 @@ function distanceToRing(lat, lng, ring) {
   return best;
 }
 
-/** The admin's teleported position ({lat, lng}), or null to use real GPS. */
 /** Approximate area in m² of a polygon given as [{lat, lng}, ...]. */
 function polygonAreaM2(points) {
   if (points.length < 3) return 0;
@@ -52,6 +51,34 @@ function polygonAreaM2(points) {
     sum += (a.lng * kx) * (b.lat * ky) - (b.lng * kx) * (a.lat * ky);
   }
   return Math.abs(sum) / 2;
+}
+
+/**
+ * True if the outline (closed back to the first point) crosses itself, like a
+ * bow tie. A zone must be one simple shape with a single inside.
+ */
+function selfIntersects(points) {
+  const n = points.length;
+  if (n < 4) return false;
+  const P = points.map((p) => [p.lng, p.lat]);
+  const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const onSeg = (a, b, c) => Math.min(a[0], b[0]) <= c[0] && c[0] <= Math.max(a[0], b[0])
+    && Math.min(a[1], b[1]) <= c[1] && c[1] <= Math.max(a[1], b[1]);
+  const cross = (a, b, c, d) => {
+    const o1 = orient(a, b, c); const o2 = orient(a, b, d);
+    const o3 = orient(c, d, a); const o4 = orient(c, d, b);
+    if (o1 !== o2 && o3 !== o4) return true;
+    return (o1 === 0 && onSeg(a, b, c)) || (o2 === 0 && onSeg(a, b, d))
+      || (o3 === 0 && onSeg(c, d, a)) || (o4 === 0 && onSeg(c, d, b));
+  };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      // Skip edges that share a corner.
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+      if (cross(P[i], P[(i + 1) % n], P[j], P[(j + 1) % n])) return true;
+    }
+  }
+  return false;
 }
 
 const fmtM2 = (n) => `${Math.round(n).toLocaleString('en-US')} m²`;
@@ -314,6 +341,8 @@ export default function App() {
 
   const hereZone = claims.find((c) => hereIds.has(c.id));
   const drawArea = useMemo(() => polygonAreaM2(drawPoints), [drawPoints]);
+  const drawCrosses = useMemo(() => selfIntersects(drawPoints), [drawPoints]);
+  const drawTooBig = drawArea > maxArea;
 
   return (
     <div className="app">
@@ -326,8 +355,10 @@ export default function App() {
         hereIds={hereIds}
         drawing={drawing || picking}
         drawPoints={drawPoints}
-        drawInvalid={drawing && drawArea > maxArea}
+        drawInvalid={drawing && (drawTooBig || drawCrosses)}
         onMapClick={onMapClick}
+        onMovePoint={(i, pt) => setDrawPoints((ps) => ps.map((p, k) => (k === i ? pt : p)))}
+        onRemovePoint={(i) => setDrawPoints((ps) => ps.filter((_, k) => k !== i))}
         flyTarget={flyTarget}
       />
 
@@ -401,11 +432,14 @@ export default function App() {
           {!naming ? (
             <>
               <p>
-                <strong>Tap the map to place corners</strong> around your spot. You must be inside it (or within your blue accuracy circle).
+                <strong>Click to add corners</strong> around your spot. Drag a corner to move it, right-click (or long-press) to remove it. You must be inside the zone.
                 <span className="muted"> {drawPoints.length} corner{drawPoints.length === 1 ? '' : 's'}</span>
               </p>
+              {drawCrosses && (
+                <p className="draw-warning">The edges cross. A zone has to be one solid shape, so drag a corner to untangle it.</p>
+              )}
               {drawPoints.length >= 3 && (
-                <div className={`area-meter ${drawArea > maxArea ? 'over' : ''}`}>
+                <div className={`area-meter ${drawTooBig ? 'over' : ''}`}>
                   <div className="area-text">
                     <span>Size: <strong>{fmtM2(drawArea)}</strong></span>
                     <span className="muted">
@@ -418,7 +452,7 @@ export default function App() {
               <div className="row">
                 <button className="btn ghost" onClick={cancelDrawing}>Cancel</button>
                 <button className="btn" disabled={!drawPoints.length} onClick={() => setDrawPoints((p) => p.slice(0, -1))}>Undo</button>
-                <button className="btn accent" disabled={drawPoints.length < 3 || drawArea > maxArea} onClick={() => setNaming(true)}>Done</button>
+                <button className="btn accent" disabled={drawPoints.length < 3 || drawTooBig || drawCrosses} onClick={() => setNaming(true)}>Done</button>
               </div>
             </>
           ) : (

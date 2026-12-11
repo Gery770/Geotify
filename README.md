@@ -54,6 +54,8 @@ each runs as a 3-replica Deployment. Every API response carries an
 - Owners can set the song directly, accept or reject requests, edit the tagline, and print a QR code.
 - Admins can moderate from anywhere: remove songs, clear requests, ban users, delete zones.
 
+**Drawing a zone:** click to add corners, drag a corner to move it, right-click (or long-press on a phone) to remove it. The outline must be one solid shape: edges that cross are rejected.
+
 **Teleport** (admins only, top right): click it, then click the map, and that spot is your location until you press **Reset location**. Use it for demos.
 
 **Profiles:** click your name (top right) for your profile: picture, bio, favorite song or album, streak, and stats. Change your password or hide yourself from "Listening now" there.

@@ -244,3 +244,10 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-col
 textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
 textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 .settings .logout { margin-top: 12px; }
+
+/* Zone drawing corners */
+.corner-handle { background: var(--accent); border: 2px solid #0f1419; border-radius: 50%; box-shadow: 0 0 0 2px rgba(198, 244, 50, 0.35); cursor: grab !important; }
+.corner-handle.first { background: #fff; }
+.corner-handle:hover { box-shadow: 0 0 0 5px rgba(198, 244, 50, 0.45); }
+.leaflet-dragging .corner-handle { cursor: grabbing !important; }
+.draw-warning { margin: 0; color: var(--danger); font-size: 0.85rem; }
