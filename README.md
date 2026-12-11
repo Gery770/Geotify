@@ -66,6 +66,10 @@ each runs as a 3-replica Deployment. Every API response carries an
 Each zone lists who is **listening now** (apps send a location heartbeat every 20 s); tap anyone to see their profile.
 Browsers only share real GPS location on `https://` pages or on `localhost`.
 
+## Deploying on AWS EC2
+
+Step by step, including the IAM user, instance settings, HTTPS and restarts: [docs/EC2.md](docs/EC2.md).
+
 ## Spotify
 
 - **Playback** uses Spotify's embed player through its iFrame API. Users logged in to Spotify in that browser hear full songs; everyone else hears 30-second previews.
