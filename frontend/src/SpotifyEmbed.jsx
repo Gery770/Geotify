@@ -112,7 +112,7 @@ export default function SpotifyEmbed({ kind = 'track', id, height = 152, title =
           allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
           loading="lazy"
         />
-        <SpotifyHint />
+        <SpotifyHint kind={kind} id={id} />
       </>
     );
   }
@@ -120,8 +120,8 @@ export default function SpotifyEmbed({ kind = 'track', id, height = 152, title =
   return (
     <>
       <div ref={hostRef} className="player-host" style={{ minHeight: height }} title={title} />
-      {access === 'preview' && <SpotifyHint warn />}
-      {access === null && <SpotifyHint />}
+      {access === 'preview' && <SpotifyHint kind={kind} id={id} warn />}
+      {access === null && <SpotifyHint kind={kind} id={id} />}
     </>
   );
 }

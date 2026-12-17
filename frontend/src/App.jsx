@@ -6,6 +6,7 @@ import AdminPanel from './AdminPanel.jsx';
 import AuthModal from './AuthModal.jsx';
 import ProfileModal from './ProfileModal.jsx';
 import Avatar from './Avatar.jsx';
+import LocationHelp from './LocationHelp.jsx';
 
 const TELEPORT_KEY = 'geotify.teleport';
 
@@ -123,6 +124,9 @@ export default function App() {
   const [picking, setPicking] = useState(false); // waiting for the admin to click a spot
   const [gps, setGps] = useState(null);
   const [gpsError, setGpsError] = useState('');
+  const [gpsDenied, setGpsDenied] = useState(false);
+  const [gpsTry, setGpsTry] = useState(0); // bump to ask for location again
+  const [showLocHelp, setShowLocHelp] = useState(false);
   const teleported = isAdmin && Boolean(teleportPt);
   const location = teleported ? { ...teleportPt, accuracy: 0, source: 'teleport' } : gps;
   const teleportedRef = useRef(teleported);
@@ -198,6 +202,8 @@ export default function App() {
     const id = navigator.geolocation.watchPosition(
       (pos) => {
         setGpsError('');
+        setGpsDenied(false);
+        setShowLocHelp(false);
         const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, source: 'gps' };
         setGps(loc);
         if (firstFix.current && !teleportedRef.current && !new URLSearchParams(window.location.search).get('zone')) {
@@ -205,13 +211,22 @@ export default function App() {
           setFlyTarget({ ...loc, zoom: 17, key: Date.now() });
         }
       },
-      (err) => setGpsError(err.code === 1
-        ? 'Location permission was denied. Allow location access for this site in your browser.'
-        : "Couldn't get your location."),
+      (err) => {
+        const denied = err.code === 1;
+        setGpsDenied(denied);
+        setGpsError(denied ? 'Location is blocked for this site.' : "Couldn't get your location.");
+        // They pressed the button and the browser refused without asking.
+        if (denied && gpsTry > 0) setShowLocHelp(true);
+      },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 },
     );
     return () => navigator.geolocation.clearWatch(id);
-  }, []);
+  }, [gpsTry]);
+
+  const askLocation = () => {
+    setGpsError('');
+    setGpsTry((n) => n + 1);
+  };
 
   // After a reload while teleported, start the map at the teleported spot.
   useEffect(() => {
@@ -424,6 +439,7 @@ export default function App() {
           <div className="banner">
             {gpsError}
             {secureUrl() && <> <a href={secureUrl()}>Open the secure (HTTPS) version</a></>}
+            {gpsDenied && <> <button className="link" onClick={() => setShowLocHelp(true)}>How to turn it on</button></>}
           </div>
         )
       )}
@@ -436,12 +452,15 @@ export default function App() {
               {hereZone.current_track_name && <> · ♪ {hereZone.current_track_name}</>}
             </button>
           ) : (
-            <span className="muted">{location ? "You're not in a zone. Claim this spot!" : 'Finding you…'}</span>
+            <span className="muted">{location ? "You're not in a zone. Claim this spot!" : gpsError ? "We can't see where you are." : 'Finding you…'}</span>
           )}
           {location?.source === 'gps' && location.accuracy > 50 && (
             <span className="accuracy" title="Laptops find you by Wi-Fi, which is rough. Phones with GPS are much more precise. Zones your blue circle touches count as here.">
               ±{Math.round(location.accuracy)} m
             </span>
+          )}
+          {!location && window.isSecureContext && navigator.geolocation && (
+            <button className="btn" onClick={askLocation}>Share my location</button>
           )}
           <button className="btn accent" onClick={startDrawing}>+ Claim a zone</button>
         </div>
@@ -540,6 +559,8 @@ export default function App() {
           }}
         />
       )}
+
+      {showLocHelp && <LocationHelp onClose={() => setShowLocHelp(false)} />}
 
       {showAuth && (
         <AuthModal

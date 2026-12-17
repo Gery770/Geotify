@@ -296,3 +296,9 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-
 /* Admin: extend a zone's timer */
 .extend { display: inline-flex; align-items: center; gap: 6px; }
 .extend input { width: 58px; padding: 6px 8px; }
+
+/* Location help and the phone version of the Spotify hint */
+.banner .link { color: inherit; font: inherit; font-weight: 700; text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }
+.loc-help ol { margin: 14px 0 18px; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }
+.spotify-phone { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.spotify-phone .btn { flex: none; text-decoration: none; }
